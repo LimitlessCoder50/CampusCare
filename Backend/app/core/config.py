@@ -1,0 +1,86 @@
+"""Typed application configuration loaded from environment variables."""
+
+from functools import lru_cache
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Centralized settings for CampusCare V1 backend."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # App
+    app_name: str = "CampusCare V1 API"
+    app_env: str = "development"
+    app_debug: bool = True
+    app_secret_key: str = "dev-secret-change-in-production-min-32-chars"
+    frontend_base_url: str = "http://127.0.0.1:5500"
+    cors_origins: str = (
+        "http://127.0.0.1:5500,http://localhost:5500,"
+        "http://127.0.0.1:3000,http://localhost:3000,"
+        "http://127.0.0.1:8000,http://localhost:8000"
+    )
+
+    # Configurable institutional domain ("" during testing allows personal Gmail/Google)
+    allowed_email_domain: str = ""
+
+    # Supabase
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
+    supabase_service_role_key: str = ""
+
+    # Email / SMTP
+    email_provider: str = "console"  # console | gmail_smtp
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_app_password: str = ""
+    smtp_from_name: str = "CampusCare EVSU-OC"
+
+    # SMS (pluggable for Phase 3)
+    sms_provider: str = "mock"  # mock | semaphore | philsms | iprog
+    sms_api_key: str = ""
+    sms_sender_name: str = "CampusCare"
+
+    # Security / Expiry
+    otp_expiry_minutes: int = 5
+    otp_resend_cooldown_seconds: int = 30
+    otp_max_attempts: int = 5
+    reset_link_expiry_minutes: int = 15
+    invite_expiry_hours: int = 48
+    inactivity_timeout_minutes: int = 90
+    remember_me_days: int = 7
+
+    # Ticketing & Media Storage
+    storage_bucket: str = "ticket-photos"
+    max_upload_size_mb: int = 5
+    ticket_rate_limit_per_hour: int = 5
+    auto_confirm_days: int = 3
+    signed_url_expiry_seconds: int = 3600
+
+    @field_validator("allowed_email_domain", mode="before")
+    @classmethod
+    def _clean_domain(cls, value: str | None) -> str:
+        return (value or "").strip().lstrip("@").lower()
+
+    @field_validator("frontend_base_url", mode="before")
+    @classmethod
+    def _clean_frontend_url(cls, value: str | None) -> str:
+        return (value or "http://127.0.0.1:5500").strip().rstrip("/")
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached settings instance."""
+    return Settings()
+

@@ -1,0 +1,494 @@
+/* ============================================================================
+   CampusCare V1 — Administrator Control Center Styles (EVSU Maroon & Gold)
+   ============================================================================ */
+
+[hidden] {
+    display: none !important;
+}
+
+.dash-view {
+    animation: fadeInView 0.18s ease-out;
+}
+
+@keyframes fadeInView {
+    from { opacity: 0; transform: translateY(4px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+
+.admin-gold-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--cc-gold-soft);
+    color: #855D08;
+    border: 1px solid rgba(212, 175, 55, 0.45);
+    border-radius: 9999px;
+    padding: 4px 12px;
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+
+/* ── KPI Summary Grid ─────────────────────────────────────────────────────── */
+.admin-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    margin-bottom: 20px;
+}
+
+.admin-kpi-card {
+    background: var(--dash-card-bg);
+    border-radius: var(--card-radius);
+    padding: 16px 18px;
+    border: 1px solid rgba(15, 23, 42, 0.06);
+    border-left: 4px solid var(--dash-maroon);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
+}
+
+.admin-kpi-card.gold   { border-left-color: var(--cc-gold-dark); }
+.admin-kpi-card.amber  { border-left-color: #D97706; }
+.admin-kpi-card.green  { border-left-color: #15803D; }
+.admin-kpi-card.blue   { border-left-color: #1D4ED8; }
+.admin-kpi-card.slate  { border-left-color: #475569; }
+
+.kpi-subnote {
+    font-size: 0.76rem;
+    color: var(--dash-text-muted);
+    margin-top: 2px;
+}
+
+/* ── Chart.js 2x2 Analytics Grid ──────────────────────────────────────────── */
+.charts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.chart-card {
+    background: var(--dash-card-bg);
+    border-radius: var(--card-radius);
+    padding: 18px 20px;
+    border: 1px solid rgba(15, 23, 42, 0.06);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
+}
+
+.chart-card-title {
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--dash-text-dark);
+    margin-bottom: 2px;
+}
+
+.chart-card-sub {
+    font-size: 0.78rem;
+    color: var(--dash-text-muted);
+    margin-bottom: 12px;
+}
+
+.chart-canvas-wrap {
+    position: relative;
+    height: 255px;
+    width: 100%;
+}
+
+/* ── Filter Toolbars & Search ─────────────────────────────────────────────── */
+.admin-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+}
+
+.filter-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.filter-pill {
+    background: #FFFFFF;
+    color: var(--dash-text-muted);
+    border: 1px solid #E5E7EB;
+    border-radius: 20px;
+    padding: 5px 14px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.filter-pill.active {
+    background: var(--dash-maroon);
+    color: #FFFFFF;
+    border-color: var(--dash-maroon);
+}
+
+.search-box {
+    display: flex;
+    align-items: center;
+    background: #FFFFFF;
+    border: 1px solid #E5E7EB;
+    border-radius: 8px;
+    padding: 6px 12px;
+    gap: 8px;
+    min-width: 240px;
+}
+
+.search-box input {
+    border: none;
+    outline: none;
+    font-size: 0.84rem;
+    width: 100%;
+    background: transparent;
+}
+
+/* ── Tables & Badges ──────────────────────────────────────────────────────── */
+.admin-table-wrap {
+    overflow-x: auto;
+}
+
+.admin-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+}
+
+.admin-table thead th {
+    background: #F8FAFC;
+    color: var(--dash-text-muted);
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 10px 12px;
+    border-bottom: 1px solid #E2E8F0;
+    white-space: nowrap;
+}
+
+.admin-table tbody td {
+    padding: 12px;
+    border-bottom: 1px solid var(--dash-border-light);
+    vertical-align: middle;
+}
+
+.admin-table tbody tr:hover {
+    background-color: #FAFBFD;
+}
+
+.status-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.24rem 0.72rem;
+    border-radius: 9999px;
+    font-size: 0.73rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.status-pending     { background: var(--badge-pending-bg); color: var(--badge-pending-text); }
+.status-in_progress { background: var(--badge-inprogress-bg); color: var(--badge-inprogress-text); }
+.status-on_hold     { background: #E0E7FF; color: #3730A3; }
+.status-resolved    { background: var(--badge-resolved-bg); color: var(--badge-resolved-text); }
+.status-closed      { background: var(--badge-closed-bg); color: var(--badge-closed-text); }
+.status-rejected    { background: var(--badge-rejected-bg); color: var(--badge-rejected-text); }
+
+.status-accepted,
+.status-sent,
+.status-active-acct { background: #DCFCE7; color: #15803D; }
+
+.status-mocked      { background: #E0F2FE; color: #0369A1; }
+.status-expired,
+.status-revoked,
+.status-failed,
+.status-inactive-acct { background: #FEE2E2; color: #991B1B; }
+
+.sms-ready-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #EFF6FF;
+    color: #1D4ED8;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+}
+
+.gmail-fallback-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #FEF3C7;
+    color: #92400E;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+}
+
+.spec-pill {
+    display: inline-block;
+    background: #FBF0F2;
+    color: var(--dash-maroon);
+    border: 1px solid rgba(107, 15, 26, 0.16);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 0.73rem;
+    font-weight: 700;
+    margin: 2px 4px 2px 0;
+}
+
+.btn-table-act {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: #334155;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btn-table-act:hover {
+    background: #F1F5F9;
+}
+
+.btn-table-act.danger {
+    color: #B91C1C;
+    border-color: #FECACA;
+}
+
+.btn-table-act.danger:hover {
+    background: #FEE2E2;
+}
+
+.btn-table-act.primary {
+    background: var(--dash-maroon);
+    border-color: var(--dash-maroon);
+    color: #FFFFFF;
+}
+
+.btn-table-act.primary:hover {
+    background: var(--dash-maroon-hover);
+}
+
+/* ── Specialty Multi-Select Checkboxes in Modals ──────────────────────────── */
+.specialty-checks-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.specialty-check-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 1.5px solid #CBD5E1;
+    border-radius: 10px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    background: #FFFFFF;
+}
+
+.specialty-check-chip input {
+    accent-color: var(--dash-maroon);
+}
+
+/* ── Ticket Detail Modal & Timeline ───────────────────────────────────────── */
+.detail-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 16px;
+}
+
+.detail-photo-img {
+    max-width: 100%;
+    max-height: 240px;
+    border-radius: 10px;
+    border: 1px solid #E2E8F0;
+    object-fit: contain;
+    background: #F8FAFC;
+    cursor: zoom-in;
+}
+
+.timeline-list {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 0 8px;
+    border-left: 2px solid #E2E8F0;
+}
+
+.timeline-item {
+    position: relative;
+    padding: 0 0 14px 18px;
+}
+
+.timeline-item:last-child { padding-bottom: 0; }
+
+.timeline-dot {
+    position: absolute;
+    left: -6px;
+    top: 4px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--dash-maroon);
+}
+
+/* ── Mobile Bottom Tab Bar (< 768px) ──────────────────────────────────────── */
+.mobile-tab-bar {
+    display: none;
+}
+
+@media (max-width: 991px) {
+    .admin-kpi-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+    .charts-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 767px) {
+    .dashboard-main {
+        padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .admin-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .admin-kpi-card {
+        min-width: 0;
+        max-width: 100%;
+        padding: 12px 14px;
+    }
+
+    .admin-kpi-card .stat-card-number {
+        font-size: 1.38rem;
+    }
+
+    .chart-card {
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
+        padding: 14px;
+    }
+
+    .chart-canvas-wrap {
+        height: 220px;
+    }
+
+    .admin-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .search-box {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .filter-pills {
+        flex-wrap: nowrap;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 2px;
+    }
+
+    .filter-pills::-webkit-scrollbar { display: none; }
+
+    .admin-table-wrap {
+        width: 100%;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        margin: 0;
+        padding: 0;
+    }
+
+    .admin-table thead th,
+    .admin-table tbody td {
+        padding: 10px 8px;
+        font-size: 0.8rem;
+    }
+
+    .admin-table td.text-end {
+        white-space: nowrap;
+    }
+
+    .btn-table-act {
+        min-height: 34px;
+        padding: 5px 11px;
+    }
+
+    .detail-meta-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .mobile-tab-bar {
+        display: flex;
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        background: #FFFFFF;
+        border-top: 1px solid #E5E7EB;
+        z-index: 1000;
+        align-items: center;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        justify-content: flex-start;
+        padding: 0 4px env(safe-area-inset-bottom, 0px);
+        box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.06);
+    }
+
+    .mobile-tab-bar::-webkit-scrollbar { display: none; }
+
+    .mobile-tab-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        text-decoration: none;
+        color: #6B7280;
+        font-size: 0.68rem;
+        font-weight: 500;
+        min-width: 66px;
+        flex: 0 0 auto;
+        padding: 8px 6px 6px;
+    }
+    .mobile-tab-item.active {
+        color: var(--dash-maroon);
+        font-weight: 700;
+    }
+
+    #inviteMaintModal input,
+    #editMaintModal input,
+    #categoryModal input,
+    #categoryModal textarea,
+    #adminTicketModal input,
+    #adminTicketModal select {
+        font-size: 16px;
+    }
+}
+

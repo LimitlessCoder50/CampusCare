@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Maintenance Dashboard | CampusCare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/tokens.css?v=20261123m">
+    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261123m">
+    <link rel="stylesheet" href="../css/auth.css?v=20261123m">
+    <link rel="stylesheet" href="../css/maintenance-dashboard.css?v=20261123m">
+</head>
+
+<body class="dashboard-body theme-maintenance">
+
+    <!-- Mobile Header -->
+    <header class="mobile-top-bar">
+        <div class="d-flex align-items-center gap-2 fw-bold">
+            <i class="bi bi-tools"></i> <span>CampusCare Maintenance</span>
+        </div>
+        <button type="button" class="btn btn-sm text-white" id="mobileLogoutBtn" aria-label="Sign out">
+            <i class="bi bi-box-arrow-right"></i>
+        </button>
+    </header>
+
+    <div class="dashboard-app sidebar-expanded">
+        <!-- Sidebar -->
+        <aside class="dashboard-sidebar" aria-label="Sidebar Navigation">
+            <div class="sidebar-top">
+                <button type="button" class="sidebar-brand-link" id="sidebarBrandToggle" title="Toggle navigation">
+                    <span class="brand-icon-white"><i class="bi bi-tools"></i></span>
+                    <span class="brand-name-text">CampusCare</span>
+                </button>
+                <ul class="sidebar-nav">
+                    <li>
+                        <a href="#queue" class="sidebar-nav-link active" id="navQueueAll" data-view-target="viewQueue">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-broadcast"></i></span>
+                            <span class="sidebar-label">Ticket Queue</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#mine" class="sidebar-nav-link" id="navQueueMine" data-view-target="viewMyWork">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-wrench-adjustable-circle"></i></span>
+                            <span class="sidebar-label">My Claimed Work</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#reopened" class="sidebar-nav-link" id="navQueueReopened" data-view-target="viewReopened">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-arrow-counterclockwise"></i></span>
+                            <span class="sidebar-label">Reopened Work</span>
+                            <span class="sidebar-nav-badge" id="sidebarReopenedBadge" hidden>0</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="sidebar-bottom">
+                <div class="sidebar-divider"></div>
+                <ul class="sidebar-nav">
+                    <li>
+                        <a href="#profile" class="sidebar-nav-link" id="navProfile" data-view-target="viewProfile">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-avatar-circle user-initials">M</span>
+                            <span class="sidebar-label user-display-name">Account</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="login.html" class="sidebar-nav-link" id="navLogout">
+                            <span class="sidebar-icon-wrap"><i class="bi bi-box-arrow-left"></i></span>
+                            <span class="sidebar-label">Log out</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="dashboard-main">
+            <div class="dash-inner-container">
+
+                <!-- 1. TICKET QUEUE & MY WORK -->
+                <section class="dash-view" id="viewQueue">
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">Hello, <span class="user-greeting-name">Technician</span></h1>
+                            <p class="dash-heading-sub">Claim specialty-matched campus repairs and submit after-repair proof</p>
+                        </div>
+                    </div>
+
+                    <div class="specialty-bar" id="specialtyBadgesBar">
+                        <span class="specialty-bar-label">Assigned Specialties (Admin-Managed):</span>
+                        <span class="text-muted small">Loading…</span>
+                    </div>
+
+                    <!-- KPI Cards -->
+                    <div class="maint-stat-grid">
+                        <div class="maint-stat-card accent-amber">
+                            <span class="stat-card-title">Available to Claim</span>
+                            <div class="stat-card-number" id="statAvailable">0</div>
+                        </div>
+                        <div class="maint-stat-card">
+                            <span class="stat-card-title">My In Progress</span>
+                            <div class="stat-card-number" id="statInProgress">0</div>
+                        </div>
+                        <div class="maint-stat-card accent-indigo">
+                            <span class="stat-card-title">My On Hold</span>
+                            <div class="stat-card-number" id="statOnHold">0</div>
+                        </div>
+                        <div class="maint-stat-card accent-emerald">
+                            <span class="stat-card-title">Resolved by Me</span>
+                            <div class="stat-card-number" id="statResolved">0</div>
+                        </div>
+                    </div>
+
+                    <!-- Toolbar -->
+                    <div class="queue-toolbar">
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <div class="filter-pills" role="tablist" aria-label="Queue scope">
+                                <button type="button" class="filter-pill scope-pill active" data-scope="all">All Visible</button>
+                                <button type="button" class="filter-pill scope-pill" data-scope="available">Ready to Claim</button>
+                            </div>
+
+                            <select id="statusFilterSelect" class="form-select form-select-sm" style="width: auto; border-radius: 20px;" aria-label="Filter by status">
+                                <option value="all">All Statuses</option>
+                                <option value="pending">Pending</option>
+                                <option value="in_progress">In Progress</option>
+                                <option value="on_hold">On Hold</option>
+                                <option value="resolved">Resolved</option>
+                                <option value="closed">Closed</option>
+                            </select>
+                        </div>
+
+                        <div class="queue-controls-right">
+                            <div class="tickets-search-wrap">
+                                <i class="bi bi-search text-muted"></i>
+                                <input type="text" id="queueSearchInput" placeholder="Search ticket ID, room, or asset...">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Queue Table -->
+                    <div class="dash-card p-3 p-md-4">
+                        <div class="queue-table-header" aria-hidden="true">
+                            <div>Ticket ID</div>
+                            <div>Asset &amp; Location</div>
+                            <div>Category</div>
+                            <div>Status</div>
+                            <div class="text-end">Updated</div>
+                            <div class="text-end">Action</div>
+                        </div>
+                        <div id="queueTicketsList" role="list"></div>
+                        <div class="d-flex justify-content-between align-items-center pt-3">
+                            <span class="small text-muted" id="queueShowingCount">Showing 0 tickets</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. MY CLAIMED WORK (DEDICATED PAGE) -->
+                <section class="dash-view" id="viewMyWork" hidden>
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">My Claimed Work</h1>
+                            <p class="dash-heading-sub">Repairs claimed by you — update ongoing progress, place on hold, or submit after-repair proof.</p>
+                        </div>
+                        <span class="reopened-summary-pill" id="myWorkHeaderCount">0 active</span>
+                    </div>
+
+                    <div class="mywork-stat-grid">
+                        <div class="maint-stat-card">
+                            <span class="stat-card-title">In Progress</span>
+                            <div class="stat-card-number" id="myWorkInProgress">0</div>
+                        </div>
+                        <div class="maint-stat-card accent-indigo">
+                            <span class="stat-card-title">On Hold</span>
+                            <div class="stat-card-number" id="myWorkOnHold">0</div>
+                        </div>
+                        <div class="maint-stat-card accent-emerald">
+                            <span class="stat-card-title">Resolved &amp; Closed</span>
+                            <div class="stat-card-number" id="myWorkResolved">0</div>
+                        </div>
+                    </div>
+
+                    <div class="queue-toolbar">
+                        <div class="filter-pills" role="tablist" aria-label="Claimed work status">
+                            <button type="button" class="filter-pill mywork-filter-pill active" data-mywork-status="all">All Claimed</button>
+                            <button type="button" class="filter-pill mywork-filter-pill" data-mywork-status="in_progress">In Progress</button>
+                            <button type="button" class="filter-pill mywork-filter-pill" data-mywork-status="on_hold">On Hold</button>
+                            <button type="button" class="filter-pill mywork-filter-pill" data-mywork-status="resolved">Resolved</button>
+                            <button type="button" class="filter-pill mywork-filter-pill" data-mywork-status="closed">Closed</button>
+                        </div>
+
+                        <div class="queue-controls-right">
+                            <div class="tickets-search-wrap">
+                                <i class="bi bi-search text-muted"></i>
+                                <input type="text" id="myWorkSearchInput" placeholder="Search claimed ticket ID, room, asset...">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="dash-card p-3 p-md-4">
+                        <div class="queue-table-header" aria-hidden="true">
+                            <div>Ticket ID</div>
+                            <div>Asset &amp; Location</div>
+                            <div>Category</div>
+                            <div>Status</div>
+                            <div class="text-end">Updated</div>
+                            <div class="text-end">Action</div>
+                        </div>
+                        <div id="myWorkList" role="list"></div>
+                        <div class="d-flex justify-content-between align-items-center pt-3">
+                            <span class="small text-muted" id="myWorkShowingCount">Showing 0 claimed tickets</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 3. REOPENED WORK (DEDICATED PAGE WITH USER REASONS) -->
+                <section class="dash-view" id="viewReopened" hidden>
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">Reopened Work</h1>
+                            <p class="dash-heading-sub">Resolved reports reopened by reporters, including their explanation of what remains unresolved.</p>
+                        </div>
+                        <span class="reopened-summary-pill" id="reopenedHeaderCount">0 active</span>
+                    </div>
+
+                    <div class="queue-toolbar">
+                        <div class="filter-pills" role="tablist" aria-label="Reopened ticket status">
+                            <button type="button" class="filter-pill reopened-filter-pill active" data-reopen-status="active">Needs Attention</button>
+                            <button type="button" class="filter-pill reopened-filter-pill" data-reopen-status="pending">Pending Claim</button>
+                            <button type="button" class="filter-pill reopened-filter-pill" data-reopen-status="in_progress">In Progress</button>
+                            <button type="button" class="filter-pill reopened-filter-pill" data-reopen-status="on_hold">On Hold</button>
+                            <button type="button" class="filter-pill reopened-filter-pill" data-reopen-status="resolved">Re-Resolved</button>
+                        </div>
+
+                        <div class="queue-controls-right">
+                            <div class="tickets-search-wrap">
+                                <i class="bi bi-search text-muted"></i>
+                                <input type="text" id="reopenedSearchInput" placeholder="Search ticket ID, asset, room, or reason...">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="reopenedCardsList" class="reopened-list" role="list"></div>
+                    <div class="pt-3">
+                        <span class="small text-muted" id="reopenedShowingCount">Showing 0 reopened tickets</span>
+                    </div>
+                </section>
+
+                <!-- 3. PROFILE & ALERT CHANNEL -->
+                <section class="dash-view" id="viewProfile" hidden>
+                    <div class="dash-header-row">
+                        <div>
+                            <h1 class="dash-heading-title">My Profile</h1>
+                            <p class="dash-heading-sub">Account details, read-only specialization, alert phone &amp; password security</p>
+                        </div>
+                    </div>
+
+                    <div class="dash-card">
+                        <h2 class="h6 fw-bold mb-3">Technician Identity &amp; Admin-Assigned Specialization</h2>
+                        <div class="row g-3 mb-4">
+                            <div class="col-md-4">
+                                <small class="text-muted d-block">First Name</small>
+                                <strong id="profileFirstName">—</strong>
+                            </div>
+                            <div class="col-md-4">
+                                <small class="text-muted d-block">Middle Name</small>
+                                <strong id="profileMiddleName">—</strong>
+                            </div>
+                            <div class="col-md-4">
+                                <small class="text-muted d-block">Last Name</small>
+                                <strong id="profileLastName">—</strong>
+                            </div>
+                            <div class="col-md-6">
+                                <small class="text-muted d-block">Email Address</small>
+                                <strong id="profileEmail">—</strong>
+                            </div>
+                            <div class="col-md-6">
+                                <small class="text-muted d-block">Alert Channel Status</small>
+                                <strong id="profilePhone">—</strong>
+                            </div>
+                            <div class="col-12">
+                                <small class="text-muted d-block">Assigned Specialization (Admin-Managed · Read-Only)</small>
+                                <strong id="profileSpecialties">—</strong>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h3 class="h6 fw-bold mb-2">Contact &amp; Alert Channel Settings</h3>
+                        <p class="text-muted small mb-3">
+                            Add or update your Philippine mobile number to receive primary SMS alerts (leave blank to automatically use Gmail SMTP fallback).
+                        </p>
+                        <div id="profileContactFeedback" class="feedback-box"></div>
+                        <form id="profileContactForm" class="row g-3 mb-4" novalidate>
+                            <div class="col-md-6">
+                                <label for="maintPhoneInput" class="form-label small fw-semibold">Mobile Number (Optional · PH Format)</label>
+                                <input type="text" class="form-control maint-form-input" id="maintPhoneInput"
+                                    placeholder="e.g., 09171234567 or +639171234567" maxlength="25">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="maintDepartmentInput" class="form-label small fw-semibold">Department / Unit</label>
+                                <input type="text" class="form-control maint-form-input" id="maintDepartmentInput"
+                                    placeholder="e.g., General Services Office" maxlength="120">
+                            </div>
+                            <div class="col-12">
+                                <button type="submit" class="btn-dash-primary" id="btnSaveProfileContact">
+                                    <i class="bi bi-check2"></i> Save Contact Details
+                                </button>
+                            </div>
+                        </form>
+
+                        <hr>
+                        <h3 class="h6 fw-bold mb-2">Change Password</h3>
+                        <p class="text-muted small mb-3">
+                            Clicking below sends a time-limited reset link to your registered Gmail address before changing your password.
+                        </p>
+                        <div id="profilePasswordFeedback" class="feedback-box"></div>
+                        <button type="button" id="btnRequestPasswordReset" class="btn-dash-primary">
+                            <i class="bi bi-envelope-fill"></i> Send Reset Link to Gmail
+                        </button>
+                    </div>
+                </section>
+
+            </div>
+        </main>
+    </div>
+
+    <!-- Mobile Bottom Tab Bar -->
+    <nav class="mobile-tab-bar" aria-label="Mobile Navigation">
+        <a href="#queue" class="mobile-tab-item active" data-mobile-view="viewQueue">
+            <i class="bi bi-broadcast fs-5"></i><span>Queue</span>
+        </a>
+        <a href="#mine" class="mobile-tab-item" data-mobile-view="viewMyWork">
+            <i class="bi bi-wrench-adjustable-circle fs-5"></i><span>My Work</span>
+        </a>
+        <a href="#reopened" class="mobile-tab-item" data-mobile-view="viewReopened">
+            <span class="mobile-reopen-icon-wrap">
+                <i class="bi bi-arrow-counterclockwise fs-5"></i>
+                <span class="mobile-reopen-badge" id="mobileReopenedBadge" hidden>0</span>
+            </span>
+            <span>Reopened</span>
+        </a>
+        <a href="#profile" class="mobile-tab-item" data-mobile-view="viewProfile">
+            <i class="bi bi-person-circle fs-5"></i><span>Profile</span>
+        </a>
+    </nav>
+
+    <!-- Ticket Detail & Repair Action Modal -->
+    <div class="modal fade" id="maintTicketModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content" style="border-radius: 18px;">
+                <div class="modal-header border-bottom">
+                    <div class="d-flex align-items-center gap-2">
+                        <strong id="mtCode" style="color: var(--dash-maroon);">EVSU-2026-0000</strong>
+                        <span id="mtStatusWrap"></span>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body p-4">
+                    <div id="mtActionFeedback" class="feedback-box"></div>
+
+                    <div id="mtLoading" class="text-center py-4">
+                        <div class="spinner-border" style="color: var(--dash-maroon);" role="status"></div>
+                        <p class="small text-muted mt-2 mb-0">Loading ticket details…</p>
+                    </div>
+
+                    <div id="mtBody" hidden>
+                        <h4 class="fw-bold mb-3" id="mtAsset">Asset</h4>
+
+                        <div class="detail-meta-grid">
+                            <div><small class="text-muted d-block">Category</small><strong id="mtCategory">—</strong></div>
+                            <div><small class="text-muted d-block">Reporter</small><strong id="mtReporter">—</strong></div>
+                            <div><small class="text-muted d-block">Building</small><strong id="mtBuilding">—</strong></div>
+                            <div><small class="text-muted d-block">Room</small><strong id="mtRoom">—</strong></div>
+                            <div><small class="text-muted d-block">Assigned To</small><strong id="mtAssignee">—</strong></div>
+                            <div><small class="text-muted d-block">Reported On</small><strong id="mtCreatedAt">—</strong></div>
+                        </div>
+
+                        <div class="reopen-detail-box mb-3" id="mtReopenBox" hidden>
+                            <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                <span class="fw-bold small text-warning-emphasis">
+                                    <i class="bi bi-arrow-counterclockwise me-1"></i> Reopened by Reporter
+                                </span>
+                                <small class="text-muted" id="mtReopenedAt"></small>
+                            </div>
+                            <div class="small text-dark" id="mtReopenReason"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <small class="text-muted d-block fw-semibold mb-1">Reported Description</small>
+                            <div class="p-3 bg-light rounded-3 small" id="mtDescription" style="white-space: pre-wrap;"></div>
+                        </div>
+
+                        <div class="mb-3" id="mtPhotoWrap" hidden>
+                            <small class="text-muted d-block fw-semibold mb-1">Submitted Damage Photo (click to zoom)</small>
+                            <img id="mtPhotoImg" class="detail-photo-img" alt="Submitted damage photo">
+                        </div>
+
+                        <div class="mb-3 p-3 rounded-3 border bg-success-subtle bg-opacity-25" id="mtResolutionWrap" hidden>
+                            <small class="text-success fw-bold d-block mb-1">After-Repair Resolution Record</small>
+                            <p class="small mb-2" id="mtResolutionNotes"></p>
+                            <img id="mtResPhotoImg" class="detail-photo-img" alt="After-repair proof photo" hidden>
+                        </div>
+
+                        <!-- Action Box 1: Pending -> Acknowledge or First-to-Claim -->
+                        <div id="mtClaimBox" class="maint-action-box mb-3" hidden>
+                            <h6 class="fw-bold mb-1" id="mtClaimHeading"><i class="bi bi-hand-index-thumb me-1"></i> Available to Claim</h6>
+                            <p class="small text-muted mb-3" id="mtClaimDesc">
+                                Claim or acknowledge this ticket to move its status to <strong>In Progress</strong>.
+                            </p>
+                            <button type="button" class="btn-dash-primary" id="btnModalClaimTicket">
+                                <i class="bi bi-check2-circle"></i> Claim Ticket &amp; Start Work
+                            </button>
+                        </div>
+
+                        <!-- Action Box 2: In Progress / On Hold Controls -->
+                        <div id="mtWorkBox" class="maint-action-box mb-3" hidden>
+                            <h6 class="fw-bold mb-3"><i class="bi bi-tools me-1"></i> Update Repair Progress</h6>
+
+                            <div id="mtOnHoldResumeWrap" class="mb-3 pb-3 border-bottom" hidden>
+                                <div class="p-2 px-3 rounded-3 border mb-2" style="background-color: #EFF6FF; border-color: #BFDBFE !important;">
+                                    <small class="fw-bold d-block text-primary mb-1">
+                                        <i class="bi bi-pause-circle me-1"></i> On Hold Reason
+                                    </small>
+                                    <div class="small text-dark" id="mtHoldReasonText" style="white-space: pre-wrap;">—</div>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-outline-success fw-semibold" id="btnResumeWork">
+                                    <i class="bi bi-play-fill"></i> Resume In Progress
+                                </button>
+                            </div>
+
+                            <ul class="nav nav-pills nav-sm gap-2 mb-3" role="tablist" id="mtActionTabs">
+                                <li class="nav-item" id="tabItemResolve">
+                                    <button type="button" class="btn btn-sm btn-outline-success active" id="tabBtnResolve">
+                                        <i class="bi bi-check-lg"></i> Mark Resolved
+                                    </button>
+                                </li>
+                                <li class="nav-item" id="tabItemHold">
+                                    <button type="button" class="btn btn-sm btn-outline-primary" id="tabBtnHold">
+                                        <i class="bi bi-pause-circle"></i> Put On Hold
+                                    </button>
+                                </li>
+                            </ul>
+
+                            <!-- Resolve Panel -->
+                            <div id="panelResolve">
+                                <label class="form-label small fw-semibold" for="mtResolutionInput">Resolution Notes *</label>
+                                <textarea id="mtResolutionInput" rows="3" class="form-control form-control-sm mb-3" maxlength="2000"
+                                    placeholder="Describe the repair completed, replaced parts, or verification done..."></textarea>
+
+                                <label class="form-label small fw-semibold">After-Repair Proof Photo * (Required · JPEG, PNG, or WebP)</label>
+                                <div class="proof-dropzone mb-2">
+                                    <input type="file" id="mtProofPhoto" accept="image/jpeg,image/png,image/webp">
+                                    <div class="small text-muted">
+                                        <i class="bi bi-camera me-1"></i> Tap or drop an after-repair photo here
+                                    </div>
+                                </div>
+                                <div class="proof-preview-wrap mb-3" id="mtProofPreviewWrap" hidden>
+                                    <img id="mtProofPreviewImg" class="proof-preview-img" alt="After-repair proof preview">
+                                    <button type="button" class="btn-remove-photo" id="btnRemoveProofPhoto" aria-label="Remove proof photo">&times;</button>
+                                </div>
+
+                                <div>
+                                    <button type="button" class="btn-dash-primary" id="btnSubmitResolve">
+                                        <i class="bi bi-check2-all"></i> Submit Repair &amp; Mark Resolved
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- On Hold Panel -->
+                            <div id="panelHold" hidden>
+                                <label class="form-label small fw-semibold" for="mtHoldRemarks">Reason for Putting On Hold *</label>
+                                <input type="text" id="mtHoldRemarks" class="form-control form-control-sm mb-2" maxlength="500"
+                                    placeholder="e.g., Waiting for replacement capacitor from supply office">
+                                <button type="button" class="btn btn-primary btn-sm fw-semibold" id="btnSubmitHold">
+                                    <i class="bi bi-pause-fill"></i> Confirm On Hold
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="mb-2">
+                            <small class="text-muted d-block fw-semibold mb-2">Status Timeline</small>
+                            <ul class="timeline-list" id="mtTimeline"></ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Photo Zoom Lightbox Modal -->
+    <div class="modal fade" id="photoLightboxModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-centered">
+            <div class="modal-content bg-dark text-white" style="border-radius: 16px;">
+                <div class="modal-header border-secondary">
+                    <h6 class="modal-title fw-bold" id="lightboxTitle">Photo Evidence</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body text-center p-3">
+                    <img id="lightboxImg" src="" alt="Full size ticket photo" style="max-width: 100%; max-height: 80vh; border-radius: 8px;">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script type="module" src="../js/pages/maintenance-dashboard.page.js?v=20261124c"></script>
+</body>
+
+</html>

@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>User Dashboard | CampusCare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/tokens.css?v=20261123l">
+    <link rel="stylesheet" href="../css/auth.css?v=20261123l">
+    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261123l">
+    <link rel="stylesheet" href="../css/user-dashboard.css?v=20261123l">
+</head>
+
+<body class="dashboard-body user-dashboard-page">
+
+    <!-- Mobile Top Bar -->
+    <header class="mobile-top-bar">
+        <div class="d-flex align-items-center gap-2">
+            <span class="mobile-brand-badge"><i class="bi bi-tools"></i></span>
+            <span class="mobile-brand-name">CampusCare</span>
+        </div>
+        <button type="button" class="mobile-bell-btn" id="mobileTopAlertsBtn" data-mobile-view="viewAlerts" aria-label="View alerts">
+            <i class="bi bi-bell"></i>
+            <span class="mobile-top-badge" id="mobileTopAlertsBadge" hidden>0</span>
+        </button>
+    </header>
+
+    <div class="dashboard-app sidebar-expanded">
+        <!-- Collapsible EVSU Maroon Sidebar -->
+        <aside class="dashboard-sidebar" aria-label="Sidebar Navigation">
+            <div class="sidebar-top">
+                <button type="button" class="sidebar-brand-link" id="sidebarBrandToggle" title="Toggle navigation">
+                    <span class="brand-icon-white"><i class="bi bi-tools"></i></span>
+                    <span class="brand-name-text">CampusCare</span>
+                </button>
+                <ul class="sidebar-nav">
+                    <li>
+                        <a href="#dashboard" class="sidebar-nav-link active" data-view-target="viewDashboard">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-grid-fill"></i></span>
+                            <span class="sidebar-label">Dashboard</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#report" class="sidebar-nav-link" data-view-target="viewReport">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-plus-circle"></i></span>
+                            <span class="sidebar-label">Report a problem</span>
+                        </a>
+                    </li>
+                    <li class="sidebar-divider" aria-hidden="true"></li>
+                    <li>
+                        <a href="#tickets" class="sidebar-nav-link" data-view-target="viewTickets">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-ticket-perforated"></i></span>
+                            <span class="sidebar-label">My tickets</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#alerts" class="sidebar-nav-link" data-view-target="viewAlerts">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-bell"></i></span>
+                            <span class="sidebar-label">Alerts</span>
+                            <span class="nav-alert-badge" id="navAlertsBadge" hidden>0</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="sidebar-bottom">
+                <div class="sidebar-divider"></div>
+                <ul class="sidebar-nav">
+                    <li>
+                        <a href="#profile" class="sidebar-nav-link" data-view-target="viewProfile">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-avatar-circle user-initials">U</span>
+                            <span class="sidebar-label user-display-name">Account</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="login.html" class="sidebar-nav-link" id="navLogout">
+                            <span class="sidebar-icon-wrap"><i class="bi bi-box-arrow-left"></i></span>
+                            <span class="sidebar-label">Log out</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="dashboard-main">
+            <div class="dash-inner-container">
+
+                <!-- 1. DASHBOARD OVERVIEW -->
+                <section class="dash-view" id="viewDashboard">
+                    <div class="dash-header-row">
+                        <div>
+                            <h1 class="dash-heading-title">Hello, <span class="user-greeting-name">there</span></h1>
+                            <p class="dash-heading-sub">Here's what's happening with your reports.</p>
+                        </div>
+                        <button type="button" class="btn-dash-primary" id="btnReportProblem">
+                            <i class="bi bi-plus-lg"></i>
+                            <span>Report a problem</span>
+                        </button>
+                    </div>
+
+                    <div class="stat-cards-grid">
+                        <div class="stat-card">
+                            <span class="stat-card-title">Open</span>
+                            <span class="stat-card-number" id="statPending">0</span>
+                        </div>
+                        <div class="stat-card">
+                            <span class="stat-card-title">In progress</span>
+                            <span class="stat-card-number" id="statProgress">0</span>
+                        </div>
+                        <div class="stat-card">
+                            <span class="stat-card-title">To confirm</span>
+                            <span class="stat-card-number" id="statResolved" style="color: var(--dash-maroon);">0</span>
+                        </div>
+                    </div>
+
+                    <div class="dash-card">
+                        <h2 class="h6 fw-bold mb-3 recent-tickets-heading">Recent tickets</h2>
+                        <div class="tickets-table-header" aria-hidden="true">
+                            <div>Ticket ID</div>
+                            <div>Asset &amp; Location</div>
+                            <div>Status</div>
+                            <div class="text-end">Updated</div>
+                        </div>
+                        <div class="tickets-list" id="recentTicketsList" role="list">
+                            <div class="tickets-empty"><p class="text-muted small mb-0">Loading tickets…</p></div>
+                        </div>
+                        <div class="tickets-card-footer">
+                            <span class="showing-count-text" id="showingCount">Showing 0 of 0</span>
+                            <a href="#tickets" class="view-all-link" id="viewAllLink">View all tickets</a>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. REPORT A PROBLEM -->
+                <section class="dash-view" id="viewReport" hidden>
+                    <div class="mb-3">
+                        <button type="button" class="btn-back-link" id="btnBackToDash">
+                            <i class="bi bi-arrow-left"></i> <span>Back to Dashboard</span>
+                        </button>
+                        <h1 class="dash-heading-title">Report a problem</h1>
+                        <p class="dash-heading-sub">Provide the affected campus asset, building, room, and photo evidence.</p>
+                    </div>
+
+                    <div class="report-form-card">
+                        <form id="reportForm" novalidate>
+                            <div id="rpBanner" class="feedback-box"></div>
+
+                            <div class="report-form-grid">
+                                <div class="rp-field">
+                                    <span>Problem Category <span class="rp-req">*</span></span>
+                                    <div class="rp-dropdown" id="rpCategoryDropdown">
+                                        <input type="hidden" id="rpCategory" value="">
+                                        <button type="button" class="rp-select-btn" id="rpCategoryBtn"
+                                            aria-haspopup="listbox" aria-expanded="false">
+                                            <span class="rp-select-text is-placeholder" id="rpCategoryBtnText">Select a problem category...</span>
+                                            <i class="bi bi-chevron-down rp-select-caret"></i>
+                                        </button>
+                                        <div class="rp-select-menu" id="rpCategoryMenu" role="listbox" hidden></div>
+                                    </div>
+                                    <small class="rp-error" id="rpCategoryErr"></small>
+                                </div>
+
+                                <label class="rp-field">
+                                    <span>Affected Asset <span class="rp-req">*</span></span>
+                                    <input type="text" id="rpAsset" maxlength="120"
+                                        placeholder="e.g., Aircon Unit #2, Wall Outlet, PC #14" autocomplete="off">
+                                    <small class="rp-error" id="rpAssetErr"></small>
+                                </label>
+
+                                <label class="rp-field">
+                                    <span>Building <span class="rp-req">*</span></span>
+                                    <input type="text" id="rpBuilding" maxlength="100"
+                                        placeholder="e.g., IT Building" autocomplete="off">
+                                    <small class="rp-error" id="rpBuildingErr"></small>
+                                </label>
+
+                                <label class="rp-field">
+                                    <span>Room <span class="rp-req">*</span></span>
+                                    <input type="text" id="rpRoom" maxlength="100"
+                                        placeholder="e.g., Room 201" autocomplete="off">
+                                    <small class="rp-error" id="rpRoomErr"></small>
+                                </label>
+                            </div>
+
+                            <!-- Duplicate Ticket Awareness Banner -->
+                            <div class="duplicate-alert-box" id="duplicateAlertBox" hidden>
+                                <div class="d-flex align-items-center gap-2 fw-bold">
+                                    <i class="bi bi-exclamation-triangle-fill"></i>
+                                    <span>Open ticket(s) already reported in this Building &amp; Room:</span>
+                                </div>
+                                <ul class="duplicate-alert-list" id="duplicateAlertList"></ul>
+                            </div>
+
+                            <label class="rp-field">
+                                <span>Description <span class="rp-req">*</span></span>
+                                <textarea id="rpDescription" rows="4" maxlength="2000"
+                                    placeholder="Describe the issue clearly (what happened, exact spot, safety notes)..."></textarea>
+                                <small class="rp-error" id="rpDescriptionErr"></small>
+                            </label>
+
+                            <div class="rp-field">
+                                <span>Photo Evidence <span class="rp-req">*</span> <em>(JPEG, PNG, or WebP · max 5 MB)</em></span>
+                                <div class="rp-dropzone" id="rpDropzone">
+                                    <input type="file" id="rpImage" accept="image/jpeg,image/png,image/webp">
+                                    <div class="rp-dropzone-prompt">
+                                        <i class="bi bi-camera"></i>
+                                        <span>Tap or drag a photo here (camera supported on mobile)</span>
+                                    </div>
+                                </div>
+                                <div class="rp-preview-wrap" id="rpPreviewWrap" hidden>
+                                    <img id="rpPreview" class="rp-preview" alt="Selected evidence preview">
+                                    <button type="button" class="btn-remove-photo" id="btnRemovePhoto" aria-label="Remove photo">&times;</button>
+                                </div>
+                                <small class="rp-error" id="rpImageErr"></small>
+                            </div>
+
+                            <div class="d-flex justify-content-end gap-2 pt-3 border-top">
+                                <button type="button" class="btn btn-light border" id="rpCancel">Cancel</button>
+                                <button type="submit" class="btn-dash-primary" id="rpSubmit">
+                                    <i class="bi bi-send"></i> <span>Submit report</span>
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </section>
+
+                <!-- 3. MY TICKETS -->
+                <section class="dash-view" id="viewTickets" hidden>
+                    <div class="dash-header-row">
+                        <div>
+                            <h1 class="dash-heading-title">My tickets</h1>
+                            <p class="dash-heading-sub">Track progress, review repair notes, or confirm completed work.</p>
+                        </div>
+                    </div>
+
+                    <div class="my-tickets-toolbar">
+                        <div class="filter-pills" role="tablist">
+                            <button type="button" class="filter-pill active" data-filter="all">All</button>
+                            <button type="button" class="filter-pill" data-filter="pending">Pending</button>
+                            <button type="button" class="filter-pill" data-filter="in_progress">In Progress</button>
+                            <button type="button" class="filter-pill" data-filter="on_hold">On Hold</button>
+                            <button type="button" class="filter-pill" data-filter="resolved">Resolved</button>
+                            <button type="button" class="filter-pill" data-filter="closed">Closed</button>
+                        </div>
+
+                        <div class="tickets-search-wrap">
+                            <i class="bi bi-search text-muted"></i>
+                            <input type="text" id="myTicketsSearch" placeholder="Search ticket ID, asset, building, room...">
+                        </div>
+                    </div>
+
+                    <div class="dash-card">
+                        <div class="tickets-table-header my-tickets-table-header" aria-hidden="true">
+                            <div>Ticket ID</div>
+                            <div>Asset &amp; Location</div>
+                            <div>Status</div>
+                            <div class="text-end">Updated</div>
+                            <div class="text-end">Actions</div>
+                        </div>
+                        <div class="tickets-list" id="myTicketsList" role="list"></div>
+                        <div class="tickets-card-footer">
+                            <span class="showing-count-text" id="myTicketsShowingCount">Showing 0 tickets</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 4. USER ALERTS (MAINTENANCE & ADMIN UPDATES) -->
+                <section class="dash-view" id="viewAlerts" hidden>
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">Alerts</h1>
+                            <p class="dash-heading-sub">Status updates and repair completions on your submitted tickets.</p>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-light border btn-sm fw-semibold" id="btnMarkAllAlertsRead">
+                                <i class="bi bi-check2-all"></i> Mark all as read
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="filter-pills mb-3" role="tablist" aria-label="Alert filters">
+                        <button type="button" class="filter-pill alert-filter-pill active" data-alert-filter="all">All</button>
+                        <button type="button" class="filter-pill alert-filter-pill" data-alert-filter="unread">Unread</button>
+                        <button type="button" class="filter-pill alert-filter-pill" data-alert-filter="action">Action Needed</button>
+                    </div>
+
+                    <div class="dash-card">
+                        <div class="alerts-feed-list" id="alertsList" role="list">
+                            <div class="tickets-empty"><p class="text-muted small mb-0">Loading alerts…</p></div>
+                        </div>
+                        <div class="tickets-card-footer">
+                            <span class="showing-count-text" id="alertsShowingCount">Showing 0 alerts</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 5. PROFILE & SECURITY -->
+                <section class="dash-view" id="viewProfile" hidden>
+                    <div class="dash-header-row">
+                        <div>
+                            <h1 class="dash-heading-title">My Profile</h1>
+                            <p class="dash-heading-sub">Manage your CampusCare account and password security</p>
+                        </div>
+                    </div>
+
+                    <div class="dash-card">
+                        <div class="row g-3 mb-4">
+                            <div class="col-md-6">
+                                <small class="text-muted d-block">School ID Number</small>
+                                <strong id="profileSchoolId">—</strong>
+                            </div>
+                            <div class="col-md-6">
+                                <small class="text-muted d-block">Email Address</small>
+                                <strong id="profileEmail">—</strong>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h3 class="h6 fw-bold mb-2">Edit Display Name</h3>
+                        <p class="text-muted small mb-3">
+                            Update how your name appears on your dashboard and submitted campus reports.
+                        </p>
+                        <div id="profileNameFeedback" class="feedback-box"></div>
+                        <form id="profileNameForm" class="row g-3 mb-4" novalidate>
+                            <div class="col-md-4">
+                                <label for="userFirstNameInput" class="form-label small fw-semibold">First Name *</label>
+                                <input type="text" class="form-control" id="userFirstNameInput" maxlength="100" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label for="userMiddleNameInput" class="form-label small fw-semibold">Middle Name</label>
+                                <input type="text" class="form-control" id="userMiddleNameInput" maxlength="100" placeholder="Optional">
+                            </div>
+                            <div class="col-md-4">
+                                <label for="userLastNameInput" class="form-label small fw-semibold">Last Name *</label>
+                                <input type="text" class="form-control" id="userLastNameInput" maxlength="100" required>
+                            </div>
+                            <div class="col-12">
+                                <button type="submit" class="btn-dash-primary" id="btnSaveUserName">
+                                    <i class="bi bi-check2"></i> Save Name
+                                </button>
+                            </div>
+                        </form>
+
+                        <hr>
+                        <h3 class="h6 fw-bold mb-2">Change Password</h3>
+                        <p class="text-muted small mb-3">
+                            For your security, clicking below sends an expiring reset link to your registered Gmail address before updating your password.
+                        </p>
+                        <div id="profilePasswordFeedback" class="feedback-box"></div>
+                        <button type="button" id="btnRequestPasswordReset" class="btn-dash-primary">
+                            <i class="bi bi-envelope-fill"></i> Send Reset Link to Gmail
+                        </button>
+
+                        <div class="d-md-none mt-4 pt-3 border-top">
+                            <button type="button" id="profileMobileLogoutBtn" class="btn btn-outline-danger w-100 fw-semibold">
+                                <i class="bi bi-box-arrow-left me-1"></i> Log out
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+            </div>
+        </main>
+    </div>
+
+    <!-- Mobile Bottom Tab Bar -->
+    <nav class="mobile-tab-bar" aria-label="Mobile Navigation">
+        <a href="#dashboard" class="mobile-tab-item active" data-mobile-view="viewDashboard">
+            <i class="bi bi-house-door fs-5"></i><span>Home</span>
+        </a>
+        <a href="#tickets" class="mobile-tab-item" data-mobile-view="viewTickets">
+            <i class="bi bi-ticket-perforated fs-5"></i><span>Tickets</span>
+        </a>
+        <a href="#report" class="mobile-tab-item tab-item-raised" data-mobile-view="viewReport">
+            <div class="raised-circle-btn"><i class="bi bi-plus"></i></div><span>Report</span>
+        </a>
+        <a href="#alerts" class="mobile-tab-item" data-mobile-view="viewAlerts">
+            <span class="mobile-alert-icon-wrap">
+                <i class="bi bi-bell fs-5"></i>
+                <span class="mobile-alert-badge" id="mobileAlertsBadge" hidden>0</span>
+            </span>
+            <span>Alerts</span>
+        </a>
+        <a href="#profile" class="mobile-tab-item" data-mobile-view="viewProfile">
+            <i class="bi bi-person fs-5"></i><span>Profile</span>
+        </a>
+    </nav>
+
+    <!-- Ticket Detail & Timeline Modal -->
+    <div class="modal fade" id="ticketDetailModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content" style="border-radius: 18px;">
+                <div class="modal-header border-bottom">
+                    <div class="d-flex align-items-center gap-2">
+                        <strong id="tdCode" style="color: var(--dash-maroon);">EVSU-2026-0000</strong>
+                        <span id="tdStatusWrap"></span>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div id="tdActionFeedback" class="feedback-box"></div>
+
+                    <div id="tdLoading" class="text-center py-4">
+                        <div class="spinner-border" style="color: var(--dash-maroon);" role="status"></div>
+                        <p class="small text-muted mt-2 mb-0">Loading ticket details…</p>
+                    </div>
+
+                    <div id="tdBody" hidden>
+                        <h4 class="fw-bold mb-3" id="tdAsset">Asset</h4>
+
+                        <div class="detail-meta-grid">
+                            <div><small class="text-muted d-block">Category</small><strong id="tdCategory">—</strong></div>
+                            <div><small class="text-muted d-block">Assigned Technician</small><strong id="tdTechnician">—</strong></div>
+                            <div><small class="text-muted d-block">Building</small><strong id="tdBuilding">—</strong></div>
+                            <div><small class="text-muted d-block">Room</small><strong id="tdRoom">—</strong></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <small class="text-muted d-block fw-semibold mb-1">Problem Description</small>
+                            <div class="p-3 bg-light rounded-3 small" id="tdDescription" style="white-space: pre-wrap;"></div>
+                        </div>
+
+                        <div class="mb-3" id="tdPhotoWrap" hidden>
+                            <small class="text-muted d-block fw-semibold mb-1">Submitted Photo Evidence</small>
+                            <img id="tdPhotoImg" class="detail-photo-img" alt="Submitted evidence">
+                        </div>
+
+                        <div class="mb-3 p-3 rounded-3 border bg-success-subtle bg-opacity-25" id="tdResolutionWrap" hidden>
+                            <small class="text-success fw-bold d-block mb-1">Maintenance Resolution</small>
+                            <p class="small mb-2" id="tdResolutionNotes"></p>
+                            <img id="tdResPhotoImg" class="detail-photo-img" alt="After-repair proof" hidden>
+                        </div>
+
+                        <div class="mb-3">
+                            <small class="text-muted d-block fw-semibold mb-2">Status Timeline</small>
+                            <ul class="timeline-list" id="tdTimeline"></ul>
+                        </div>
+
+                        <!-- Cancel Unclaimed Pending Ticket -->
+                        <div id="tdCancelSection" class="pt-3 border-top" hidden>
+                            <button type="button" class="btn btn-outline-danger btn-sm" id="btnCancelTicket">
+                                <i class="bi bi-x-circle"></i> Cancel Ticket
+                            </button>
+                        </div>
+
+                        <!-- Rate & Confirm or Reopen Resolved Ticket -->
+                        <div id="tdResolvedActions" class="pt-3 border-top" hidden>
+                            <h6 class="fw-bold mb-1">Confirm Repair &amp; Rate Service</h6>
+                            <p class="small text-muted mb-2" id="tdAutoConfirmNotice">
+                                <i class="bi bi-clock-history me-1"></i>
+                                Auto-confirms and closes automatically 3 days after resolution if no action is taken.
+                            </p>
+                            <div class="mb-2" id="starContainer">
+                                <button type="button" class="star-rating-btn" data-star="1" aria-label="1 star"><i class="bi bi-star-fill"></i></button>
+                                <button type="button" class="star-rating-btn" data-star="2" aria-label="2 stars"><i class="bi bi-star-fill"></i></button>
+                                <button type="button" class="star-rating-btn" data-star="3" aria-label="3 stars"><i class="bi bi-star-fill"></i></button>
+                                <button type="button" class="star-rating-btn" data-star="4" aria-label="4 stars"><i class="bi bi-star-fill"></i></button>
+                                <button type="button" class="star-rating-btn" data-star="5" aria-label="5 stars"><i class="bi bi-star-fill"></i></button>
+                            </div>
+                            <input type="text" class="form-control form-control-sm mb-2" id="tdFeedbackRemarks"
+                                placeholder="Optional feedback remarks...">
+                            <div class="d-flex flex-wrap gap-2">
+                                <button type="button" class="btn-dash-primary" id="btnSubmitFeedback">
+                                    <i class="bi bi-check2-circle"></i> Confirm Fixed &amp; Close
+                                </button>
+                                <button type="button" class="btn btn-outline-warning btn-sm" id="btnShowReopen">
+                                    <i class="bi bi-arrow-counterclockwise"></i> Issue Persists — Reopen
+                                </button>
+                            </div>
+
+                            <div id="tdReopenForm" class="mt-3 p-3 bg-light rounded-3" hidden>
+                                <label class="small fw-semibold mb-1 d-block" for="tdReopenReason">Reason for reopening *</label>
+                                <input type="text" class="form-control form-control-sm mb-2" id="tdReopenReason"
+                                    placeholder="Explain what is still not fixed...">
+                                <button type="button" class="btn btn-warning btn-sm fw-semibold" id="btnConfirmReopen">
+                                    Submit Reopen
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Cancel Ticket Confirmation Modal -->
+    <div class="modal fade" id="cancelTicketConfirmModal" tabindex="-1" aria-labelledby="cancelConfirmTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content cancel-confirm-modal-content">
+                <div class="modal-header border-bottom">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="cancel-confirm-icon" aria-hidden="true">
+                            <i class="bi bi-exclamation-triangle-fill"></i>
+                        </span>
+                        <div>
+                            <h5 class="modal-title fw-bold mb-0 fs-6" id="cancelConfirmTitle">Cancel Ticket?</h5>
+                            <small class="text-muted" id="cancelConfirmCode">EVSU-2026-0000</small>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Keep Ticket"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div id="cancelModalFeedback" class="feedback-box"></div>
+                    <p class="small text-muted mb-3">
+                        Are you sure you want to cancel <strong class="text-dark" id="cancelConfirmAsset">this ticket</strong>?
+                        Once cancelled, it will be marked <strong>Closed</strong> and removed from the maintenance queue.
+                    </p>
+                    <div class="mb-0">
+                        <label class="form-label small fw-semibold mb-1" for="tdCancelReason">Reason (optional)</label>
+                        <input type="text" class="form-control" id="tdCancelReason"
+                            maxlength="300" placeholder="Optional reason for cancelling...">
+                    </div>
+                </div>
+                <div class="modal-footer border-top gap-2">
+                    <button type="button" class="btn btn-light border fw-semibold" id="btnDismissCancelConfirm" data-bs-dismiss="modal">
+                        Keep Ticket
+                    </button>
+                    <button type="button" class="btn btn-danger fw-semibold" id="btnConfirmCancelTicket">
+                        Yes, Cancel Ticket
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script type="module" src="../js/pages/user-dashboard.page.js?v=20261124c"></script>
+</body>
+
+</html>

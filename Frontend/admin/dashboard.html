@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Administrator Dashboard | CampusCare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/tokens.css?v=20261123g">
+    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261123g">
+    <link rel="stylesheet" href="../css/auth.css?v=20261123g">
+    <link rel="stylesheet" href="../css/admin-dashboard.css?v=20261123g">
+</head>
+
+<body class="dashboard-body theme-admin">
+
+    <!-- Mobile Top Header -->
+    <header class="mobile-top-bar">
+        <div class="d-flex align-items-center gap-2 fw-bold">
+            <i class="bi bi-tools"></i> <span>CampusCare Admin</span>
+        </div>
+        <button type="button" class="btn btn-sm text-white" id="mobileLogoutBtn" aria-label="Sign out">
+            <i class="bi bi-box-arrow-right"></i>
+        </button>
+    </header>
+
+    <div class="dashboard-app sidebar-expanded">
+        <!-- Sidebar -->
+        <aside class="dashboard-sidebar" aria-label="Admin Navigation">
+            <div class="sidebar-top">
+                <button type="button" class="sidebar-brand-link" id="sidebarBrandToggle" title="Toggle navigation">
+                    <span class="brand-icon-white"><i class="bi bi-tools"></i></span>
+                    <span class="brand-name-text">CampusCare</span>
+                </button>
+                <ul class="sidebar-nav">
+                    <li>
+                        <a href="#overview" class="sidebar-nav-link active" data-view-target="viewOverview">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-graph-up-arrow"></i></span>
+                            <span class="sidebar-label">Overview</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#tickets" class="sidebar-nav-link" data-view-target="viewTickets">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-ticket-detailed"></i></span>
+                            <span class="sidebar-label">All Tickets</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#maintenance" class="sidebar-nav-link" data-view-target="viewMaintenance">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-tools"></i></span>
+                            <span class="sidebar-label">Maintenance</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#users" class="sidebar-nav-link" data-view-target="viewUsers">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-people"></i></span>
+                            <span class="sidebar-label">Users</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#categories" class="sidebar-nav-link" data-view-target="viewCategories">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-tags"></i></span>
+                            <span class="sidebar-label">Categories</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="#logs" class="sidebar-nav-link" data-view-target="viewLogs">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-journal-text"></i></span>
+                            <span class="sidebar-label">SMS &amp; Audit Logs</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="sidebar-bottom">
+                <div class="sidebar-divider"></div>
+                <ul class="sidebar-nav">
+                    <li>
+                        <a href="#profile" class="sidebar-nav-link" data-view-target="viewProfile">
+                            <span class="active-pill-indicator"></span>
+                            <span class="sidebar-avatar-circle user-initials">A</span>
+                            <span class="sidebar-label user-display-name">Account</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="login.html" class="sidebar-nav-link" id="navLogout">
+                            <span class="sidebar-icon-wrap"><i class="bi bi-box-arrow-left"></i></span>
+                            <span class="sidebar-label">Log out</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="dashboard-main">
+            <div class="dash-inner-container">
+
+                <!-- 1. OVERVIEW & CHART.JS ANALYTICS -->
+                <section class="dash-view" id="viewOverview">
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">Hello, <span class="user-greeting-name">Admin</span></h1>
+                            <p class="dash-heading-sub">EVSU-OC Administrator Control Center · Live Ticket &amp; Dispatch Analytics</p>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="admin-gold-badge"><i class="bi bi-stars"></i> Administrator</span>
+                        </div>
+                    </div>
+
+                    <div class="admin-kpi-grid">
+                        <div class="admin-kpi-card">
+                            <span class="stat-card-title">Total Tickets</span>
+                            <div class="stat-card-number" id="kpiTotalTickets">0</div>
+                            <div class="kpi-subnote"><span id="kpiOpenTickets">0</span> currently open</div>
+                        </div>
+                        <div class="admin-kpi-card amber">
+                            <span class="stat-card-title">Pending Queue</span>
+                            <div class="stat-card-number" id="kpiPendingTickets">0</div>
+                            <div class="kpi-subnote"><span id="kpiInProgressTickets">0</span> in progress · <span id="kpiOnHoldTickets">0</span> on hold</div>
+                        </div>
+                        <div class="admin-kpi-card green">
+                            <span class="stat-card-title">Resolved / Closed</span>
+                            <div class="stat-card-number" id="kpiCompletedTickets">0</div>
+                            <div class="kpi-subnote">Avg resolution: <strong id="kpiAvgResolution">—</strong></div>
+                        </div>
+                        <div class="admin-kpi-card gold">
+                            <span class="stat-card-title">Registered Reporters</span>
+                            <div class="stat-card-number" id="kpiTotalUsers">0</div>
+                            <div class="kpi-subnote">Students &amp; Faculty accounts</div>
+                        </div>
+                        <div class="admin-kpi-card blue">
+                            <span class="stat-card-title">Maintenance Staff</span>
+                            <div class="stat-card-number" id="kpiTotalMaintenance">0</div>
+                            <div class="kpi-subnote"><span id="kpiAvailMaintenance">0</span> active &amp; On Duty</div>
+                        </div>
+                        <div class="admin-kpi-card slate">
+                            <span class="stat-card-title">Alert Dispatch</span>
+                            <div class="stat-card-number" id="kpiSmsSent">0</div>
+                            <div class="kpi-subnote"><span id="kpiEmailFallback">0</span> Gmail failover · <span id="kpiNotifFailed">0</span> failed</div>
+                        </div>
+                    </div>
+
+                    <div class="charts-grid">
+                        <div class="chart-card">
+                            <div class="chart-card-title">Tickets by Status</div>
+                            <div class="chart-card-sub">Current distribution across lifecycle stages</div>
+                            <div class="chart-canvas-wrap"><canvas id="chartByStatus"></canvas></div>
+                        </div>
+                        <div class="chart-card">
+                            <div class="chart-card-title">Tickets by Category</div>
+                            <div class="chart-card-sub">Demand volume by maintenance specialization</div>
+                            <div class="chart-canvas-wrap"><canvas id="chartByCategory"></canvas></div>
+                        </div>
+                        <div class="chart-card">
+                            <div class="chart-card-title">Top Reported Buildings</div>
+                            <div class="chart-card-sub">Hotspot campus facilities (up to 8)</div>
+                            <div class="chart-canvas-wrap"><canvas id="chartByBuilding"></canvas></div>
+                        </div>
+                        <div class="chart-card">
+                            <div class="chart-card-title">Monthly Ticket Volume</div>
+                            <div class="chart-card-sub">Reports filed over the last 6 months</div>
+                            <div class="chart-canvas-wrap"><canvas id="chartMonthlyTrend"></canvas></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. ALL TICKETS & MANUAL OVERSIGHT -->
+                <section class="dash-view" id="viewTickets" hidden>
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">All Campus Tickets</h1>
+                            <p class="dash-heading-sub">Inspect submitted reports, attached evidence, and status timelines</p>
+                        </div>
+                    </div>
+
+                    <div class="admin-toolbar">
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <div class="filter-pills" id="ticketStatusPills">
+                                <button type="button" class="filter-pill active" data-status="all">All</button>
+                                <button type="button" class="filter-pill" data-status="pending">Pending</button>
+                                <button type="button" class="filter-pill" data-status="in_progress">In Progress</button>
+                                <button type="button" class="filter-pill" data-status="on_hold">On Hold</button>
+                                <button type="button" class="filter-pill" data-status="resolved">Resolved</button>
+                                <button type="button" class="filter-pill" data-status="closed">Closed</button>
+                                <button type="button" class="filter-pill" data-status="rejected">Rejected</button>
+                            </div>
+                            <select id="adminTicketCatFilter" class="form-select form-select-sm" style="width: auto; border-radius: 20px;">
+                                <option value="">All Categories</option>
+                            </select>
+                        </div>
+
+                        <div class="search-box">
+                            <i class="bi bi-search text-muted"></i>
+                            <input type="text" id="adminTicketSearch" placeholder="Search code, asset, location, reporter...">
+                        </div>
+                    </div>
+
+                    <div class="dash-card p-3">
+                        <div class="admin-table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Ticket</th>
+                                        <th>Asset &amp; Location</th>
+                                        <th>Category</th>
+                                        <th>Reporter</th>
+                                        <th>Assigned To</th>
+                                        <th>Status</th>
+                                        <th class="text-end">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminTicketsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 3. MAINTENANCE PERSONNEL & INVITATIONS -->
+                <section class="dash-view" id="viewMaintenance" hidden>
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">Maintenance Workforce &amp; Invitations</h1>
+                            <p class="dash-heading-sub">Invite technicians via Gmail with Admin-assigned specializations and monitor SMS readiness</p>
+                        </div>
+                        <button type="button" class="btn-dash-primary" id="btnOpenInviteModal">
+                            <i class="bi bi-envelope-plus"></i> Invite Technician
+                        </button>
+                    </div>
+
+                    <div class="admin-toolbar">
+                        <div class="search-box">
+                            <i class="bi bi-search text-muted"></i>
+                            <input type="text" id="adminMaintSearch" placeholder="Search name, email, department, specialty...">
+                        </div>
+                    </div>
+
+                    <div class="dash-card p-3 mb-4">
+                        <h2 class="h6 fw-bold mb-3">Registered Maintenance Personnel</h2>
+                        <div class="admin-table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Technician</th>
+                                        <th>Assigned Specialties</th>
+                                        <th>Alert Channel</th>
+                                        <th>Duty</th>
+                                        <th>Account</th>
+                                        <th class="text-end">Manage</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminMaintBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="dash-card p-3">
+                        <h2 class="h6 fw-bold mb-3">Maintenance Invitations</h2>
+                        <div class="admin-table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Invited Email</th>
+                                        <th>Assigned Specialties</th>
+                                        <th>Department</th>
+                                        <th>Status</th>
+                                        <th>Expires</th>
+                                        <th class="text-end">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminInvitesBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 4. REGISTERED USERS (STUDENTS / FACULTY) -->
+                <section class="dash-view" id="viewUsers" hidden>
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">Registered Students &amp; Faculty</h1>
+                            <p class="dash-heading-sub">View School IDs, onboarding completion, and activate or suspend accounts</p>
+                        </div>
+                    </div>
+
+                    <div class="admin-toolbar">
+                        <div class="search-box">
+                            <i class="bi bi-search text-muted"></i>
+                            <input type="text" id="adminUserSearch" placeholder="Search name, email, or School ID...">
+                        </div>
+                    </div>
+
+                    <div class="dash-card p-3">
+                        <div class="admin-table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Name &amp; Email</th>
+                                        <th>School ID</th>
+                                        <th>Profile</th>
+                                        <th>Account</th>
+                                        <th class="text-end">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminUsersBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 5. PROBLEM CATEGORIES -->
+                <section class="dash-view" id="viewCategories" hidden>
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">Problem Categories</h1>
+                            <p class="dash-heading-sub">Configure campus repair categories used for ticket filing and broadcast routing</p>
+                        </div>
+                        <button type="button" class="btn-dash-primary" id="btnOpenNewCategoryModal">
+                            <i class="bi bi-plus-lg"></i> Add Category
+                        </button>
+                    </div>
+
+                    <div class="dash-card p-3">
+                        <div class="admin-table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Category Name</th>
+                                        <th>Description</th>
+                                        <th>Status</th>
+                                        <th class="text-end">Manage</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminCategoriesBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 6. SMS/GMAIL NOTIFICATION LOGS & AUDIT LOGS -->
+                <section class="dash-view" id="viewLogs" hidden>
+                    <div class="dash-header-row flex-wrap">
+                        <div>
+                            <h1 class="dash-heading-title">Notification &amp; Audit Logs</h1>
+                            <p class="dash-heading-sub">Monitor primary SMS vs. automatic Gmail SMTP failover dispatches and system audit trail</p>
+                        </div>
+                    </div>
+
+                    <div class="filter-pills mb-3">
+                        <button type="button" class="filter-pill log-tab-btn active" data-log-tab="notifications">Notification Dispatch Logs</button>
+                        <button type="button" class="filter-pill log-tab-btn" data-log-tab="audit">Immutable Audit Logs</button>
+                    </div>
+
+                    <!-- Notification Logs Panel -->
+                    <div id="panelNotificationLogs" class="dash-card p-3">
+                        <div class="d-flex flex-wrap gap-2 mb-3">
+                            <select id="logChannelFilter" class="form-select form-select-sm" style="width: auto;">
+                                <option value="">All Channels</option>
+                                <option value="sms">SMS</option>
+                                <option value="email_fallback">Gmail Failover</option>
+                            </select>
+                            <select id="logStatusFilter" class="form-select form-select-sm" style="width: auto;">
+                                <option value="">All Statuses</option>
+                                <option value="sent">Sent</option>
+                                <option value="mocked">Mocked</option>
+                                <option value="failed">Failed</option>
+                            </select>
+                        </div>
+                        <div class="admin-table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Time</th>
+                                        <th>Ticket</th>
+                                        <th>Recipient</th>
+                                        <th>Channel / Reason</th>
+                                        <th>Provider</th>
+                                        <th>Status</th>
+                                        <th class="text-end">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminNotifLogsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Audit Logs Panel -->
+                    <div id="panelAuditLogs" class="dash-card p-3" hidden>
+                        <div class="d-flex flex-wrap gap-2 mb-3">
+                            <select id="auditRoleFilter" class="form-select form-select-sm" style="width: auto;">
+                                <option value="">All Roles</option>
+                                <option value="admin">Admin</option>
+                                <option value="maintenance">Maintenance</option>
+                                <option value="user">User</option>
+                                <option value="system">System</option>
+                            </select>
+                            <select id="auditEntityFilter" class="form-select form-select-sm" style="width: auto;">
+                                <option value="">All Entities</option>
+                                <option value="ticket">Ticket</option>
+                                <option value="maintenance">Maintenance</option>
+                                <option value="invitation">Invitation</option>
+                                <option value="user">User</option>
+                                <option value="category">Category</option>
+                                <option value="notification">Notification</option>
+                                <option value="auth">Auth</option>
+                            </select>
+                        </div>
+                        <div class="admin-table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Time</th>
+                                        <th>Actor Role</th>
+                                        <th>Action</th>
+                                        <th>Entity</th>
+                                        <th>Details</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminAuditLogsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 7. ADMINISTRATOR PROFILE -->
+                <section class="dash-view" id="viewProfile" hidden>
+                    <div class="dash-header-row">
+                        <div>
+                            <h1 class="dash-heading-title">Administrator Profile</h1>
+                            <p class="dash-heading-sub">Account details &amp; secure password updates via Gmail link</p>
+                        </div>
+                    </div>
+
+                    <div class="dash-card">
+                        <div class="row g-3 mb-4">
+                            <div class="col-md-4">
+                                <small class="text-muted d-block">First Name</small>
+                                <strong id="profileFirstName">—</strong>
+                            </div>
+                            <div class="col-md-4">
+                                <small class="text-muted d-block">Middle Name</small>
+                                <strong id="profileMiddleName">—</strong>
+                            </div>
+                            <div class="col-md-4">
+                                <small class="text-muted d-block">Last Name</small>
+                                <strong id="profileLastName">—</strong>
+                            </div>
+                            <div class="col-12">
+                                <small class="text-muted d-block">Email Address</small>
+                                <strong id="profileEmail">—</strong>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h3 class="h6 fw-bold mb-2">Change Password</h3>
+                        <p class="text-muted small mb-3">
+                            Clicking below sends a single-use, expiring password reset link to your registered Gmail address.
+                        </p>
+                        <div id="profilePasswordFeedback" class="feedback-box"></div>
+                        <button type="button" id="btnRequestPasswordReset" class="btn-dash-primary">
+                            <i class="bi bi-envelope-fill"></i> Send Reset Link to Gmail
+                        </button>
+                    </div>
+                </section>
+
+            </div>
+        </main>
+    </div>
+
+    <!-- Mobile Bottom Tab Bar -->
+    <nav class="mobile-tab-bar" aria-label="Mobile Navigation">
+        <a href="#overview" class="mobile-tab-item active" data-mobile-view="viewOverview"><i class="bi bi-graph-up-arrow fs-6"></i><span>Overview</span></a>
+        <a href="#tickets" class="mobile-tab-item" data-mobile-view="viewTickets"><i class="bi bi-ticket-detailed fs-6"></i><span>Tickets</span></a>
+        <a href="#maintenance" class="mobile-tab-item" data-mobile-view="viewMaintenance"><i class="bi bi-tools fs-6"></i><span>Staff</span></a>
+        <a href="#users" class="mobile-tab-item" data-mobile-view="viewUsers"><i class="bi bi-people fs-6"></i><span>Users</span></a>
+        <a href="#categories" class="mobile-tab-item" data-mobile-view="viewCategories"><i class="bi bi-tags fs-6"></i><span>Categories</span></a>
+        <a href="#logs" class="mobile-tab-item" data-mobile-view="viewLogs"><i class="bi bi-journal-text fs-6"></i><span>Logs</span></a>
+        <a href="#profile" class="mobile-tab-item" data-mobile-view="viewProfile"><i class="bi bi-person-circle fs-6"></i><span>Profile</span></a>
+    </nav>
+
+    <!-- Invite Maintenance Modal -->
+    <div class="modal fade" id="inviteMaintModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 16px;">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Invite Maintenance Personnel</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="inviteMaintForm" novalidate>
+                    <div class="modal-body">
+                        <div id="inviteMaintFeedback" class="feedback-box"></div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="inviteEmailInput">Technician Email *</label>
+                            <input type="email" class="form-control" id="inviteEmailInput" placeholder="technician@gmail.com" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="inviteDeptInput">Department / Unit (Optional)</label>
+                            <input type="text" class="form-control" id="inviteDeptInput" placeholder="e.g., Physical Plant & Facilities">
+                        </div>
+                        <div>
+                            <label class="form-label small fw-semibold d-block">Assigned Specialization(s) * <small class="text-muted">(Admin-only)</small></label>
+                            <div class="specialty-checks-grid" id="inviteCategoryChecks"></div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn-dash-primary" id="btnSubmitInvite">
+                            <i class="bi bi-send"></i> Send Invitation Link
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Maintenance Modal -->
+    <div class="modal fade" id="editMaintModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 16px;">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Manage Technician</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="editMaintForm" novalidate>
+                    <div class="modal-body">
+                        <div id="editMaintFeedback" class="feedback-box"></div>
+                        <p class="small fw-bold mb-3" id="editMaintIdentity">—</p>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Assigned Specialization(s) *</label>
+                            <div class="specialty-checks-grid" id="editMaintCategoryChecks"></div>
+                        </div>
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="editMaintPhone">Mobile Number (PH)</label>
+                                <input type="text" class="form-control form-control-sm" id="editMaintPhone" placeholder="+639...">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="editMaintDept">Department</label>
+                                <input type="text" class="form-control form-control-sm" id="editMaintDept">
+                            </div>
+                        </div>
+                        <div class="d-flex gap-4">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="editMaintAvail">
+                                <label class="form-check-label small fw-semibold" for="editMaintAvail">On Duty</label>
+                            </div>
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="editMaintActive">
+                                <label class="form-check-label small fw-semibold" for="editMaintActive">Account Active</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn-dash-primary" id="btnSaveMaintEdit">Save Changes</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Category Modal -->
+    <div class="modal fade" id="categoryModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 16px;">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="categoryModalTitle">Add Category</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="categoryForm" novalidate>
+                    <div class="modal-body">
+                        <div id="categoryFeedback" class="feedback-box"></div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="catNameInput">Category Name *</label>
+                            <input type="text" class="form-control" id="catNameInput" maxlength="80" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="catDescInput">Description</label>
+                            <textarea class="form-control" id="catDescInput" rows="2" maxlength="300"></textarea>
+                        </div>
+                        <div class="form-check form-switch" id="catActiveWrap" hidden>
+                            <input class="form-check-input" type="checkbox" id="catActiveCheck" checked>
+                            <label class="form-check-label small fw-semibold" for="catActiveCheck">Active Category</label>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn-dash-primary" id="btnSaveCategory">Save Category</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Ticket Detail & Admin Override Modal -->
+    <div class="modal fade" id="adminTicketModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content" style="border-radius: 18px;">
+                <div class="modal-header border-bottom">
+                    <div class="d-flex align-items-center gap-2">
+                        <strong id="atCode" style="color: var(--dash-maroon);">EVSU-2026-0000</strong>
+                        <span id="atStatusWrap"></span>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div id="atFeedback" class="feedback-box"></div>
+                    <div id="atLoading" class="text-center py-4">
+                        <div class="spinner-border" style="color: var(--dash-maroon);" role="status"></div>
+                    </div>
+                    <div id="atBody" hidden>
+                        <h4 class="fw-bold mb-3" id="atAsset">Asset</h4>
+                        <div class="detail-meta-grid">
+                            <div><small class="text-muted d-block">Category</small><strong id="atCategory">—</strong></div>
+                            <div><small class="text-muted d-block">Reporter</small><strong id="atReporter">—</strong></div>
+                            <div><small class="text-muted d-block">Building</small><strong id="atBuilding">—</strong></div>
+                            <div><small class="text-muted d-block">Room</small><strong id="atRoom">—</strong></div>
+                            <div><small class="text-muted d-block">Assigned Technician</small><strong id="atAssignee">—</strong></div>
+                            <div><small class="text-muted d-block">Created</small><strong id="atCreatedAt">—</strong></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <small class="text-muted d-block fw-semibold mb-1">Description</small>
+                            <div class="p-3 bg-light rounded-3 small" id="atDescription" style="white-space: pre-wrap;"></div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6" id="atPhotoWrap" hidden>
+                                <small class="text-muted d-block fw-semibold mb-1">Damage Evidence</small>
+                                <img id="atPhotoImg" class="detail-photo-img" alt="Damage evidence">
+                            </div>
+                            <div class="col-md-6" id="atResPhotoWrap" hidden>
+                                <small class="text-success d-block fw-semibold mb-1">After-Repair Proof</small>
+                                <img id="atResPhotoImg" class="detail-photo-img" alt="Resolution proof">
+                            </div>
+                        </div>
+
+                        <div>
+                            <small class="text-muted d-block fw-semibold mb-2">Status Timeline</small>
+                            <ul class="timeline-list" id="atTimeline"></ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <script type="module" src="../js/pages/admin-dashboard.page.js?v=20261124c"></script>
+</body>
+
+</html>

@@ -1,0 +1,74 @@
+/* ============================================================================
+   CampusCare V1 — Shared EVSU-OC Design System Tokens
+   ============================================================================ */
+
+:root {
+    /* Primary EVSU Maroon */
+    --cc-maroon: #7A1228;
+    --cc-maroon-dark: #520A1A;
+    --cc-maroon-light: #9B1B36;
+    --cc-maroon-soft: #FBF0F2;
+
+    /* Gold & Warm Orange Accents */
+    --cc-gold: #D4AF37;
+    --cc-gold-dark: #B88E1F;
+    --cc-gold-light: #F6E7B4;
+    --cc-gold-soft: #FCF9EE;
+
+    /* Maintenance Green */
+    --cc-green: #1E6B37;
+    --cc-green-dark: #134C25;
+    --cc-green-light: #2FA857;
+    --cc-green-soft: #EEF8F1;
+
+    /* Neutrals & Surfaces */
+    --cc-white: #FFFFFF;
+    --cc-gray-50: #F8FAFC;
+    --cc-gray-100: #F1F5F9;
+    --cc-gray-200: #E2E8F0;
+    --cc-gray-400: #94A3B8;
+    --cc-gray-500: #64748B;
+    --cc-gray-700: #334155;
+    --cc-gray-900: #0F172A;
+
+    /* Typography & Radii */
+    --cc-font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --cc-radius-card: 28px;
+    --cc-radius-inner: 22px;
+    --cc-radius-input: 12px;
+
+    /* Dashboard Brand Tokens */
+    --dash-maroon: #6B0F1A;
+    --dash-maroon-hover: #540B14;
+    --dash-marker-orange: #F0A060;
+    --dash-white: #FFFFFF;
+    --dash-card-bg: #FFFFFF;
+    --dash-bg: #F4F5F7;
+    --dash-sidebar-bg: #6B0F1A;
+    --dash-sidebar-hover: rgba(255, 255, 255, 0.08);
+    --dash-sidebar-active: #7E1523;
+    --dash-sidebar-border: rgba(255, 255, 255, 0.12);
+    --dash-text-dark: #111827;
+    --dash-text-muted: #6B7280;
+    --dash-text-subtle: #9CA3AF;
+    --dash-border-light: #F3F4F6;
+
+    /* Status Pill Tokens */
+    --badge-resolved-bg: #DCFCE7;
+    --badge-resolved-text: #15803D;
+    --badge-inprogress-bg: #FFEDD5;
+    --badge-inprogress-text: #C2410C;
+    --badge-pending-bg: #FEF3C7;
+    --badge-pending-text: #B45309;
+    --badge-rejected-bg: #FEE2E2;
+    --badge-rejected-text: #991B1B;
+    --badge-closed-bg: #F3F4F6;
+    --badge-closed-text: #4B5563;
+
+    /* Layout Dimensions */
+    --sidebar-w: 80px;
+    --sidebar-expanded-w: 250px;
+    --content-max-w: 1240px;
+    --card-radius: 14px;
+}
+

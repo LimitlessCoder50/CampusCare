@@ -1,0 +1,227 @@
+"""Administrator portal routes: analytics, invites, accounts, categories & ticket oversight."""
+
+from typing import Annotated
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+
+from app.core.dependencies import (
+    get_admin_service,
+    get_current_admin,
+    get_routing_service,
+    invalidate_actor_cache,
+)
+from app.schemas.admin import (
+    AdminAnalyticsResponse,
+    AdminCategoryCreateRequest,
+    AdminCategoryUpdateRequest,
+    AdminMaintenanceItem,
+    AdminMaintenanceUpdateRequest,
+    AdminTicketDetail,
+    AdminTicketSummary,
+    AdminToggleActiveRequest,
+    AdminUserItem,
+    MaintenanceInvitationResponse,
+    MaintenanceInviteCreateRequest,
+)
+from app.schemas.auth import ActorProfileResponse
+from app.schemas.category import CategoryResponse
+from app.schemas.ticket import TicketStatus
+from app.services.admin_service import AdminService
+from app.services.routing_service import RoutingService
+
+router = APIRouter(prefix="/admin", tags=["Admin"])
+
+
+def _client_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else None
+
+
+@router.get("/analytics", response_model=AdminAnalyticsResponse)
+async def get_admin_analytics(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> AdminAnalyticsResponse:
+    return await admin_service.get_analytics()
+
+
+@router.get("/tickets", response_model=list[AdminTicketSummary])
+async def list_all_tickets(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+    status: Annotated[TicketStatus | None, Query()] = None,
+    category_id: Annotated[int | None, Query(ge=1)] = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
+) -> list[AdminTicketSummary]:
+    return await admin_service.list_tickets(status=status, category_id=category_id, search=search)
+
+
+@router.get("/tickets/{ticket_id}", response_model=AdminTicketDetail)
+async def get_admin_ticket_detail(
+    ticket_id: str,
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> AdminTicketDetail:
+    return await admin_service.get_ticket_detail(ticket_id)
+
+
+@router.get("/maintenance/invitations", response_model=list[MaintenanceInvitationResponse])
+async def list_maintenance_invitations(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> list[MaintenanceInvitationResponse]:
+    return await admin_service.list_invitations()
+
+
+@router.post("/maintenance/invite", response_model=MaintenanceInvitationResponse, status_code=201)
+async def invite_maintenance_personnel(
+    payload: MaintenanceInviteCreateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> MaintenanceInvitationResponse:
+    return await admin_service.invite_maintenance(
+        admin,
+        payload,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.post("/maintenance/invitations/{invitation_id}/resend", response_model=MaintenanceInvitationResponse)
+async def resend_maintenance_invitation(
+    invitation_id: str,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> MaintenanceInvitationResponse:
+    return await admin_service.resend_invitation(
+        admin,
+        invitation_id,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.post("/maintenance/invitations/{invitation_id}/revoke", response_model=MaintenanceInvitationResponse)
+async def revoke_maintenance_invitation(
+    invitation_id: str,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> MaintenanceInvitationResponse:
+    return await admin_service.revoke_invitation(
+        admin,
+        invitation_id,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.get("/maintenance", response_model=list[AdminMaintenanceItem])
+async def list_maintenance_personnel(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+    search: Annotated[str | None, Query(max_length=100)] = None,
+) -> list[AdminMaintenanceItem]:
+    return await admin_service.list_maintenance(search=search)
+
+
+@router.patch("/maintenance/{personnel_id}", response_model=AdminMaintenanceItem)
+async def update_maintenance_personnel(
+    personnel_id: str,
+    payload: AdminMaintenanceUpdateRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+    routing_service: Annotated[RoutingService, Depends(get_routing_service)],
+) -> AdminMaintenanceItem:
+    ip = _client_ip(request)
+    result = await admin_service.update_maintenance(
+        admin,
+        personnel_id,
+        payload,
+        ip_address=ip,
+    )
+    invalidate_actor_cache(personnel_id)
+    if (
+        result.is_active
+        and result.is_available
+        and (
+            "is_available" in payload.model_fields_set
+            or "is_active" in payload.model_fields_set
+            or "category_ids" in payload.model_fields_set
+        )
+    ):
+        routed = await routing_service.assign_queued_tickets_for_personnel(
+            personnel_id,
+            actor_id=admin.id,
+            actor_role="admin",
+            ip_address=ip,
+        )
+        for ticket in routed:
+            background_tasks.add_task(routing_service.broadcast_ticket_alert, ticket)
+    return result
+
+
+@router.get("/users", response_model=list[AdminUserItem])
+async def list_users(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+    search: Annotated[str | None, Query(max_length=100)] = None,
+) -> list[AdminUserItem]:
+    return await admin_service.list_users(search=search)
+
+
+@router.patch("/users/{user_id}/status", response_model=AdminUserItem)
+async def toggle_user_status(
+    user_id: str,
+    payload: AdminToggleActiveRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> AdminUserItem:
+    return await admin_service.set_user_active(
+        admin,
+        user_id,
+        payload.is_active,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.get("/categories", response_model=list[CategoryResponse])
+async def list_all_categories(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> list[CategoryResponse]:
+    return await admin_service.list_categories()
+
+
+@router.post("/categories", response_model=CategoryResponse, status_code=201)
+async def create_category(
+    payload: AdminCategoryCreateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> CategoryResponse:
+    return await admin_service.create_category(
+        admin,
+        payload,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.patch("/categories/{category_id}", response_model=CategoryResponse)
+async def update_category(
+    category_id: int,
+    payload: AdminCategoryUpdateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> CategoryResponse:
+    return await admin_service.update_category(
+        admin,
+        category_id,
+        payload,
+        ip_address=_client_ip(request),
+    )
+

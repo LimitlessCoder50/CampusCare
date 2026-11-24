@@ -1,0 +1,1200 @@
+/**
+ * CampusCare V1 — Administrator Control Center Page Controller (Phase 5)
+ */
+
+import {
+    broadcastPortalLogout,
+    clearPortalSession,
+    expirePortalSession,
+    requirePortalSession,
+    updatePortalProfile,
+} from "../core/session.js";
+import {
+    emitLiveSync,
+    formatDisplayName,
+    getInitials,
+    hideFeedback,
+    onLiveSync,
+    setButtonLoading,
+    showFeedback,
+    showToast,
+} from "../core/ui.js?v=20261121d";
+import { adminService } from "../services/admin.service.js";
+import { authService } from "../services/auth.service.js";
+
+const STATUS_LABELS = {
+    pending: "Pending",
+    in_progress: "In Progress",
+    on_hold: "On Hold",
+    resolved: "Resolved",
+    closed: "Closed",
+    rejected: "Rejected",
+};
+
+const state = {
+    session: null,
+    activeView: "viewOverview",
+    categories: [],
+    maintenanceList: [],
+    ticketStatus: "all",
+    ticketCategoryId: "",
+    ticketSearch: "",
+    maintSearch: "",
+    userSearch: "",
+    activeTicket: null,
+    editingMaintId: null,
+    editingCatId: null,
+    logTab: "notifications",
+    charts: {
+        status: null,
+        category: null,
+        building: null,
+        monthly: null,
+    },
+};
+
+function fmtDate(iso) {
+    if (!iso) return "—";
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return "—";
+    return dt.toLocaleDateString("en-PH", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+    });
+}
+
+function fmtStatus(st) {
+    if (!st) return "—";
+    return STATUS_LABELS[st] || String(st).replace(/_/g, " ");
+}
+
+function truncateText(text, max = 65) {
+    const clean = String(text || "").trim();
+    if (!clean) return "";
+    return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function formatAuditDetails(action, metadata) {
+    const m = metadata && typeof metadata === "object" ? metadata : {};
+    switch (action) {
+        case "MAINTENANCE_INVITED":
+            return `Invited ${m.email || "technician"}`;
+        case "MAINTENANCE_INVITE_RESENT":
+            return `Resent invite to ${m.email || "technician"}`;
+        case "MAINTENANCE_INVITE_REVOKED":
+            return `Revoked invite for ${m.email || "technician"}`;
+        case "PERSONNEL_ACTIVATED":
+            return `Activated technician account${m.email ? ` (${m.email})` : ""}`;
+        case "MAINTENANCE_UPDATED": {
+            const parts = [];
+            if (typeof m.is_active === "boolean") parts.push(m.is_active ? "Activated" : "Deactivated");
+            if (typeof m.is_available === "boolean") parts.push(m.is_available ? "On Duty" : "Off Duty");
+            if (Array.isArray(m.category_ids)) parts.push(`${m.category_ids.length} specialties`);
+            return parts.length ? `Updated technician: ${parts.join(", ")}` : "Updated technician profile";
+        }
+        case "USER_STATUS_UPDATED":
+            return `Account ${m.is_active ? "activated" : "suspended"}${m.email ? ` (${m.email})` : ""}`;
+        case "USER_PROFILE_UPDATED": {
+            const fullName = [m.first_name, m.middle_name, m.last_name].filter(Boolean).join(" ");
+            return fullName ? `Updated display name to ${fullName}` : "Updated display name";
+        }
+        case "CATEGORY_CREATED":
+            return `Added category "${m.name || "New category"}"`;
+        case "CATEGORY_UPDATED": {
+            const stateLabel = m.is_active === false ? " (inactive)" : m.is_active === true ? " (active)" : "";
+            return `Updated category${m.name ? ` "${m.name}"` : ""}${stateLabel}`;
+        }
+        case "TICKET_CREATED": {
+            const place = [m.building, m.room].filter(Boolean).join(" ");
+            const item = m.asset || m.category || "issue";
+            return `${m.ticket_code || "Ticket"} created — ${item}${place ? ` at ${place}` : ""}`;
+        }
+        case "TICKET_CLAIMED":
+            return `${m.ticket_code || "Ticket"} acknowledged / claimed`;
+        case "TICKET_AUTO_ROUTED_ON_DUTY":
+            return `${m.ticket_code || "Ticket"} auto-routed to ${m.assigned_to_name || "technician"} (on duty)`;
+        case "TICKET_STATUS_UPDATED":
+        case "TICKET_RESOLVED":
+            return `${m.ticket_code || "Ticket"}: ${fmtStatus(m.old_status)} → ${fmtStatus(m.new_status)}${m.has_resolution_photo ? " (with proof photo)" : ""}`;
+        case "TICKET_FEEDBACK_SUBMITTED":
+            return `Rated ${m.rating || "—"}/5${m.new_status === "closed" ? " and closed ticket" : ""}`;
+        case "TICKET_AUTO_CONFIRMED":
+            return `${m.ticket_code || "Ticket"} auto-confirmed & closed after ${m.auto_confirm_days || 3} days`;
+        case "TICKET_REOPENED":
+            return m.reason ? `Reopened: "${truncateText(m.reason)}"` : "Ticket reopened by reporter";
+        case "TICKET_CANCELLED_BY_USER":
+            return m.reason ? `Cancelled: "${truncateText(m.reason)}"` : "Cancelled by reporter";
+        case "ADMIN_TICKET_OVERRIDE":
+            return `${m.ticket_code || "Ticket"}: ${m.override_action || "updated"} (${fmtStatus(m.old_status)} → ${fmtStatus(m.new_status)})`;
+        case "TICKET_ROUTING_DISPATCHED":
+        case "TICKET_REOPEN_DISPATCHED":
+            return `${m.ticket_code || "Ticket"} alert sent (SMS: ${m.sms_sent || 0}, Email: ${m.email_fallback || 0})`;
+        case "ROUTING_NO_AVAILABLE_PERSONNEL":
+            return `${m.ticket_code || "Ticket"} (${m.category_name || "category"}): no active technician available`;
+        case "NOTIFICATION_FAILOVER_EMAIL":
+        case "NOTIFICATION_RESENT":
+            return `Sent via ${m.channel || "email"}${m.recipient_address ? ` to ${m.recipient_address}` : ""}`;
+        case "USER_REGISTRATION_OTP_SENT":
+            return `Verification code sent to ${m.email || "user"}`;
+        case "USER_REGISTERED_OTP":
+            return `Registered with email OTP (${m.email || "user"})`;
+        case "USER_REGISTERED_GOOGLE":
+        case "USER_LOGIN_GOOGLE":
+            return `Google sign-in (${m.email || "user"})`;
+        case "USER_SCHOOL_ID_COMPLETED":
+            return `Saved School ID ${m.school_id || ""}`.trim();
+        case "PASSWORD_RESET_COMPLETED":
+            return `Password changed${m.email ? ` (${m.email})` : ""}`;
+        case "MAINTENANCE_AVAILABILITY_UPDATED":
+            return `Set status to ${m.is_available ? "On Duty" : "Off Duty"}`;
+        case "MAINTENANCE_PROFILE_UPDATED":
+            return `Updated contact details${m.department ? ` (${m.department})` : ""}`;
+        default: {
+            const entries = Object.entries(m)
+                .filter(([, v]) => v !== null && v !== undefined && v !== "")
+                .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`);
+            return entries.length ? truncateText(entries.join(" · "), 90) : "—";
+        }
+    }
+}
+
+function makePill(text, cls) {
+    const span = document.createElement("span");
+    span.className = `status-pill ${cls}`;
+    span.textContent = text;
+    return span;
+}
+
+function renderEmptyRow(tbody, colSpan, message) {
+    tbody.innerHTML = "";
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = colSpan;
+    td.className = "text-center text-muted py-4";
+    td.textContent = message;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+}
+
+function renderProfileUi(profile) {
+    const displayName = formatDisplayName(profile, "Admin");
+    const initials = getInitials(profile, "A");
+
+    document.querySelectorAll(".user-display-name").forEach((el) => {
+        el.textContent = displayName;
+    });
+    document.querySelectorAll(".user-greeting-name").forEach((el) => {
+        el.textContent = profile.first_name || displayName;
+    });
+    document.querySelectorAll(".user-initials").forEach((el) => {
+        el.textContent = initials;
+    });
+
+    document.getElementById("profileFirstName").textContent = profile.first_name || "—";
+    document.getElementById("profileMiddleName").textContent = profile.middle_name || "—";
+    document.getElementById("profileLastName").textContent = profile.last_name || "—";
+    document.getElementById("profileEmail").textContent = profile.email || "—";
+}
+
+function switchView(viewId) {
+    state.activeView = viewId;
+    document.querySelectorAll(".dash-view").forEach((v) => {
+        v.hidden = v.id !== viewId;
+    });
+    document.querySelectorAll("[data-view-target]").forEach((link) => {
+        link.classList.toggle("active", link.getAttribute("data-view-target") === viewId);
+    });
+    document.querySelectorAll("[data-mobile-view]").forEach((tab) => {
+        tab.classList.toggle("active", tab.getAttribute("data-mobile-view") === viewId);
+    });
+
+    if (viewId === "viewOverview") loadAnalytics();
+    if (viewId === "viewTickets") loadTickets();
+    if (viewId === "viewMaintenance") loadMaintenanceAndInvites();
+    if (viewId === "viewUsers") loadUsers();
+    if (viewId === "viewCategories") loadCategories();
+    if (viewId === "viewLogs") loadLogs();
+}
+
+// ── 1. Overview & Chart.js Analytics ────────────────────────────────────────
+
+function destroyChart(key) {
+    if (state.charts[key]) {
+        state.charts[key].destroy();
+        state.charts[key] = null;
+    }
+}
+
+function renderCharts(data) {
+    if (typeof Chart === "undefined") return;
+
+    const statusEl = document.getElementById("chartByStatus");
+    const catEl = document.getElementById("chartByCategory");
+    const bldgEl = document.getElementById("chartByBuilding");
+    const monthEl = document.getElementById("chartMonthlyTrend");
+
+    destroyChart("status");
+    destroyChart("category");
+    destroyChart("building");
+    destroyChart("monthly");
+
+    if (statusEl) {
+        state.charts.status = new Chart(statusEl, {
+            type: "doughnut",
+            data: {
+                labels: (data.by_status || []).map((x) => x.label),
+                datasets: [{
+                    data: (data.by_status || []).map((x) => x.count),
+                    backgroundColor: ["#F59E0B", "#EA580C", "#4F46E5", "#16A34A", "#64748B", "#DC2626"],
+                    borderWidth: 2,
+                    borderColor: "#FFFFFF",
+                }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: "bottom" } },
+            },
+        });
+    }
+
+    if (catEl) {
+        state.charts.category = new Chart(catEl, {
+            type: "bar",
+            data: {
+                labels: (data.by_category || []).map((x) => x.label),
+                datasets: [{
+                    label: "Tickets",
+                    data: (data.by_category || []).map((x) => x.count),
+                    backgroundColor: "#6B0F1A",
+                    borderRadius: 6,
+                }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+            },
+        });
+    }
+
+    if (bldgEl) {
+        state.charts.building = new Chart(bldgEl, {
+            type: "bar",
+            data: {
+                labels: (data.by_building || []).map((x) => x.label),
+                datasets: [{
+                    label: "Tickets",
+                    data: (data.by_building || []).map((x) => x.count),
+                    backgroundColor: "#D4AF37",
+                    borderRadius: 6,
+                }],
+            },
+            options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { x: { beginAtZero: true, ticks: { precision: 0 } } },
+            },
+        });
+    }
+
+    if (monthEl) {
+        state.charts.monthly = new Chart(monthEl, {
+            type: "line",
+            data: {
+                labels: (data.monthly_trend || []).map((x) => x.label),
+                datasets: [{
+                    label: "Tickets Filed",
+                    data: (data.monthly_trend || []).map((x) => x.count),
+                    borderColor: "#6B0F1A",
+                    backgroundColor: "rgba(107, 15, 26, 0.12)",
+                    fill: true,
+                    tension: 0.3,
+                }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+            },
+        });
+    }
+}
+
+async function loadAnalytics() {
+    try {
+        const res = await adminService.getAnalytics(state.session.accessToken);
+        const k = res.kpis || {};
+        document.getElementById("kpiTotalTickets").textContent = String(k.total_tickets || 0);
+        document.getElementById("kpiOpenTickets").textContent = String(k.open_tickets || 0);
+        document.getElementById("kpiPendingTickets").textContent = String(k.pending || 0);
+        document.getElementById("kpiInProgressTickets").textContent = String(k.in_progress || 0);
+        document.getElementById("kpiOnHoldTickets").textContent = String(k.on_hold || 0);
+        document.getElementById("kpiCompletedTickets").textContent = String((k.resolved || 0) + (k.closed || 0));
+        document.getElementById("kpiAvgResolution").textContent =
+            k.avg_resolution_hours !== null && k.avg_resolution_hours !== undefined
+                ? `${k.avg_resolution_hours} hrs`
+                : "—";
+        document.getElementById("kpiTotalUsers").textContent = String(k.total_users || 0);
+        document.getElementById("kpiTotalMaintenance").textContent = String(k.total_maintenance || 0);
+        document.getElementById("kpiAvailMaintenance").textContent = String(k.available_maintenance || 0);
+        document.getElementById("kpiSmsSent").textContent = String(k.sms_sent_count || 0);
+        document.getElementById("kpiEmailFallback").textContent = String(k.email_fallback_count || 0);
+        document.getElementById("kpiNotifFailed").textContent = String(k.failed_notifications_count || 0);
+
+        renderCharts(res);
+    } catch (err) {
+        showToast(err.message || "Unable to load analytics.", "error");
+    }
+}
+
+// ── 2. Categories & Shared Selectors ────────────────────────────────────────
+
+async function loadCategories() {
+    const tbody = document.getElementById("adminCategoriesBody");
+    try {
+        const cats = await adminService.listCategories(state.session.accessToken);
+        state.categories = cats;
+
+        // Sync category filter select in Tickets view
+        const filterSel = document.getElementById("adminTicketCatFilter");
+        if (filterSel) {
+            const prev = filterSel.value;
+            filterSel.innerHTML = `<option value="">All Categories</option>`;
+            cats.forEach((c) => {
+                const opt = document.createElement("option");
+                opt.value = String(c.id);
+                opt.textContent = c.name;
+                filterSel.appendChild(opt);
+            });
+            filterSel.value = prev;
+        }
+
+        if (!tbody) return;
+        tbody.innerHTML = "";
+        if (!cats.length) {
+            renderEmptyRow(tbody, 5, "No categories found.");
+            return;
+        }
+
+        cats.forEach((cat) => {
+            const tr = document.createElement("tr");
+
+            const tdId = document.createElement("td");
+            tdId.className = "fw-bold text-muted";
+            tdId.textContent = `#${cat.id}`;
+
+            const tdName = document.createElement("td");
+            tdName.className = "fw-bold";
+            tdName.textContent = cat.name;
+
+            const tdDesc = document.createElement("td");
+            tdDesc.className = "text-muted";
+            tdDesc.textContent = cat.description || "—";
+
+            const tdStatus = document.createElement("td");
+            tdStatus.appendChild(
+                makePill(
+                    cat.is_active ? "Active" : "Inactive",
+                    cat.is_active ? "status-active-acct" : "status-inactive-acct"
+                )
+            );
+
+            const tdAct = document.createElement("td");
+            tdAct.className = "text-end";
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "btn-table-act";
+            editBtn.textContent = "Edit";
+            editBtn.addEventListener("click", () => openCategoryModal(cat));
+            tdAct.appendChild(editBtn);
+
+            tr.append(tdId, tdName, tdDesc, tdStatus, tdAct);
+            tbody.appendChild(tr);
+        });
+    } catch (err) {
+        if (tbody) renderEmptyRow(tbody, 5, err.message || "Failed to load categories.");
+    }
+}
+
+function renderCategoryCheckboxes(containerId, selectedIds = []) {
+    const wrap = document.getElementById(containerId);
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    const chosen = new Set(selectedIds.map(Number));
+
+    state.categories
+        .filter((c) => c.is_active || chosen.has(Number(c.id)))
+        .forEach((cat) => {
+            const label = document.createElement("label");
+            label.className = "specialty-check-chip";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.value = String(cat.id);
+            cb.checked = chosen.has(Number(cat.id));
+            const txt = document.createTextNode(cat.name);
+            label.append(cb, txt);
+            wrap.appendChild(label);
+        });
+}
+
+function openCategoryModal(cat = null) {
+    state.editingCatId = cat ? cat.id : null;
+    hideFeedback("categoryFeedback");
+    document.getElementById("categoryModalTitle").textContent = cat ? `Edit Category #${cat.id}` : "Add Problem Category";
+    document.getElementById("catNameInput").value = cat ? cat.name : "";
+    document.getElementById("catDescInput").value = cat?.description || "";
+    const activeWrap = document.getElementById("catActiveWrap");
+    activeWrap.hidden = !cat;
+    document.getElementById("catActiveCheck").checked = cat ? Boolean(cat.is_active) : true;
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("categoryModal")).show();
+}
+
+// ── 3. All Tickets & Manual Override ────────────────────────────────────────
+
+async function loadTickets() {
+    const tbody = document.getElementById("adminTicketsBody");
+    try {
+        const tickets = await adminService.listTickets(state.session.accessToken, {
+            status: state.ticketStatus,
+            categoryId: state.ticketCategoryId || null,
+            search: state.ticketSearch,
+        });
+        tbody.innerHTML = "";
+        if (!tickets.length) {
+            renderEmptyRow(tbody, 7, "No tickets match the current filter.");
+            return;
+        }
+
+        tickets.forEach((t) => {
+            const tr = document.createElement("tr");
+
+            const tdCode = document.createElement("td");
+            tdCode.className = "fw-bold";
+            tdCode.style.color = "var(--dash-maroon)";
+            tdCode.textContent = t.ticket_code;
+
+            const tdAsset = document.createElement("td");
+            const assetEl = document.createElement("div");
+            assetEl.className = "fw-semibold";
+            assetEl.textContent = t.asset;
+            const locEl = document.createElement("small");
+            locEl.className = "text-muted";
+            locEl.textContent = `${t.building} · ${t.room}`;
+            tdAsset.append(assetEl, locEl);
+
+            const tdCat = document.createElement("td");
+            tdCat.textContent = t.category_name;
+
+            const tdRep = document.createElement("td");
+            tdRep.textContent = t.reporter_school_id
+                ? `${t.reporter_name} (${t.reporter_school_id})`
+                : t.reporter_name;
+
+            const tdAss = document.createElement("td");
+            tdAss.textContent = t.assigned_to_name || "Unassigned";
+
+            const tdSt = document.createElement("td");
+            tdSt.appendChild(makePill(STATUS_LABELS[t.status] || t.status, `status-${t.status}`));
+
+            const tdAct = document.createElement("td");
+            tdAct.className = "text-end";
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-table-act";
+            btn.textContent = "Inspect";
+            btn.addEventListener("click", () => openAdminTicketModal(t.id));
+            tdAct.appendChild(btn);
+
+            tr.append(tdCode, tdAsset, tdCat, tdRep, tdAss, tdSt, tdAct);
+            tbody.appendChild(tr);
+        });
+    } catch (err) {
+        renderEmptyRow(tbody, 7, err.message || "Failed to load tickets.");
+    }
+}
+
+async function openAdminTicketModal(ticketId) {
+    const modalEl = document.getElementById("adminTicketModal");
+    document.getElementById("atLoading").hidden = false;
+    document.getElementById("atBody").hidden = true;
+    hideFeedback("atFeedback");
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+    try {
+        if (!state.maintenanceList.length) {
+            state.maintenanceList = await adminService.listMaintenance(state.session.accessToken);
+        }
+        const detail = await adminService.getTicketDetail(state.session.accessToken, ticketId);
+        populateAdminTicketModal(detail);
+        document.getElementById("atLoading").hidden = true;
+        document.getElementById("atBody").hidden = false;
+    } catch (err) {
+        document.getElementById("atLoading").hidden = true;
+        showFeedback("atFeedback", err.message || "Unable to load ticket detail.", "error");
+    }
+}
+
+function populateAdminTicketModal(detail) {
+    state.activeTicket = detail;
+    hideFeedback("atFeedback");
+    document.getElementById("atCode").textContent = detail.ticket_code;
+    const sw = document.getElementById("atStatusWrap");
+    sw.innerHTML = "";
+    sw.appendChild(makePill(STATUS_LABELS[detail.status] || detail.status, `status-${detail.status}`));
+
+    document.getElementById("atAsset").textContent = detail.asset;
+    document.getElementById("atCategory").textContent = detail.category_name;
+    document.getElementById("atReporter").textContent = detail.reporter_school_id
+        ? `${detail.reporter_name} (${detail.reporter_school_id})`
+        : detail.reporter_name;
+    document.getElementById("atBuilding").textContent = detail.building;
+    document.getElementById("atRoom").textContent = detail.room;
+    document.getElementById("atAssignee").textContent = detail.assigned_to_name || "Unassigned";
+    document.getElementById("atCreatedAt").textContent = fmtDate(detail.created_at);
+    document.getElementById("atDescription").textContent = detail.description;
+
+    const pWrap = document.getElementById("atPhotoWrap");
+    if (detail.photo_url) {
+        document.getElementById("atPhotoImg").src = detail.photo_url;
+        pWrap.hidden = false;
+    } else {
+        pWrap.hidden = true;
+    }
+
+    const rWrap = document.getElementById("atResPhotoWrap");
+    if (detail.resolution_photo_url) {
+        document.getElementById("atResPhotoImg").src = detail.resolution_photo_url;
+        rWrap.hidden = false;
+    } else {
+        rWrap.hidden = true;
+    }
+
+    const tl = document.getElementById("atTimeline");
+    tl.innerHTML = "";
+    (detail.updates || []).forEach((u) => {
+        const li = document.createElement("li");
+        li.className = "timeline-item";
+        const dot = document.createElement("span");
+        dot.className = "timeline-dot";
+        const head = document.createElement("div");
+        head.className = "fw-semibold small";
+        head.textContent = `${STATUS_LABELS[u.new_status] || u.new_status} (${u.actor_role}) · ${fmtDate(u.created_at)}`;
+        const rem = document.createElement("div");
+        rem.className = "text-muted small";
+        rem.textContent = u.remarks || "";
+        li.append(dot, head, rem);
+        tl.appendChild(li);
+    });
+}
+
+// ── 4. Maintenance Personnel & Invitations ──────────────────────────────────
+
+async function loadMaintenanceAndInvites() {
+    const maintBody = document.getElementById("adminMaintBody");
+    const invBody = document.getElementById("adminInvitesBody");
+    try {
+        const [staff, invites] = await Promise.all([
+            adminService.listMaintenance(state.session.accessToken, { search: state.maintSearch }),
+            adminService.listInvitations(state.session.accessToken),
+        ]);
+        if (!state.maintSearch) state.maintenanceList = staff;
+
+        maintBody.innerHTML = "";
+        if (!staff.length) {
+            renderEmptyRow(maintBody, 6, "No maintenance personnel found.");
+        } else {
+            staff.forEach((p) => {
+                const tr = document.createElement("tr");
+
+                const tdName = document.createElement("td");
+                const nDiv = document.createElement("div");
+                nDiv.className = "fw-bold";
+                nDiv.textContent = p.display_name;
+                const eDiv = document.createElement("small");
+                eDiv.className = "text-muted d-block";
+                eDiv.textContent = p.department ? `${p.email} · ${p.department}` : p.email;
+                tdName.append(nDiv, eDiv);
+
+                const tdSpecs = document.createElement("td");
+                (p.specialties || []).forEach((s) => {
+                    const b = document.createElement("span");
+                    b.className = "spec-pill";
+                    b.textContent = s.name;
+                    tdSpecs.appendChild(b);
+                });
+
+                const tdChannel = document.createElement("td");
+                const chBadge = document.createElement("span");
+                if (p.phone_number) {
+                    chBadge.className = "sms-ready-badge";
+                    chBadge.innerHTML = `<i class="bi bi-phone"></i>`;
+                    chBadge.appendChild(document.createTextNode(` ${p.phone_number} · SMS Ready`));
+                } else {
+                    chBadge.className = "gmail-fallback-badge";
+                    chBadge.innerHTML = `<i class="bi bi-envelope"></i>`;
+                    chBadge.appendChild(document.createTextNode(" Gmail Fallback"));
+                }
+                tdChannel.appendChild(chBadge);
+
+                const tdDuty = document.createElement("td");
+                tdDuty.appendChild(
+                    makePill(
+                        p.is_available ? "On Duty" : "Off Duty",
+                        p.is_available ? "status-resolved" : "status-closed"
+                    )
+                );
+
+                const tdAcct = document.createElement("td");
+                tdAcct.appendChild(
+                    makePill(
+                        p.is_active ? "Active" : "Inactive",
+                        p.is_active ? "status-active-acct" : "status-inactive-acct"
+                    )
+                );
+
+                const tdAct = document.createElement("td");
+                tdAct.className = "text-end";
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "btn-table-act";
+                btn.textContent = "Edit";
+                btn.addEventListener("click", () => openEditMaintModal(p));
+                tdAct.appendChild(btn);
+
+                tr.append(tdName, tdSpecs, tdChannel, tdDuty, tdAcct, tdAct);
+                maintBody.appendChild(tr);
+            });
+        }
+
+        invBody.innerHTML = "";
+        if (!invites.length) {
+            renderEmptyRow(invBody, 6, "No invitations sent yet.");
+        } else {
+            invites.forEach((inv) => {
+                const tr = document.createElement("tr");
+
+                const tdEmail = document.createElement("td");
+                tdEmail.className = "fw-semibold";
+                tdEmail.textContent = inv.email;
+
+                const tdCats = document.createElement("td");
+                (inv.categories || []).forEach((c) => {
+                    const b = document.createElement("span");
+                    b.className = "spec-pill";
+                    b.textContent = c.name;
+                    tdCats.appendChild(b);
+                });
+
+                const tdDept = document.createElement("td");
+                tdDept.textContent = inv.department || "—";
+
+                const tdSt = document.createElement("td");
+                tdSt.appendChild(makePill(inv.status, `status-${inv.status}`));
+
+                const tdExp = document.createElement("td");
+                tdExp.className = "small text-muted";
+                tdExp.textContent = fmtDate(inv.expires_at);
+
+                const tdAct = document.createElement("td");
+                tdAct.className = "text-end";
+                if (inv.status !== "accepted") {
+                    const resendBtn = document.createElement("button");
+                    resendBtn.type = "button";
+                    resendBtn.className = "btn-table-act me-1";
+                    resendBtn.textContent = "Resend";
+                    resendBtn.addEventListener("click", async () => {
+                        await adminService.resendInvitation(state.session.accessToken, inv.id);
+                        showToast(`Invitation resent to ${inv.email}.`, "success");
+                        await loadMaintenanceAndInvites();
+                    });
+                    tdAct.appendChild(resendBtn);
+                }
+                if (inv.status === "pending") {
+                    const revBtn = document.createElement("button");
+                    revBtn.type = "button";
+                    revBtn.className = "btn-table-act danger";
+                    revBtn.textContent = "Revoke";
+                    revBtn.addEventListener("click", async () => {
+                        await adminService.revokeInvitation(state.session.accessToken, inv.id);
+                        showToast("Invitation revoked.", "info");
+                        await loadMaintenanceAndInvites();
+                    });
+                    tdAct.appendChild(revBtn);
+                }
+
+                tr.append(tdEmail, tdCats, tdDept, tdSt, tdExp, tdAct);
+                invBody.appendChild(tr);
+            });
+        }
+    } catch (err) {
+        renderEmptyRow(maintBody, 6, err.message || "Failed to load workforce.");
+    }
+}
+
+function openEditMaintModal(person) {
+    state.editingMaintId = person.id;
+    hideFeedback("editMaintFeedback");
+    document.getElementById("editMaintIdentity").textContent = `${person.display_name} (${person.email})`;
+    renderCategoryCheckboxes(
+        "editMaintCategoryChecks",
+        (person.specialties || []).map((s) => s.id)
+    );
+    document.getElementById("editMaintPhone").value = person.phone_number || "";
+    document.getElementById("editMaintDept").value = person.department || "";
+    document.getElementById("editMaintAvail").checked = Boolean(person.is_available);
+    document.getElementById("editMaintActive").checked = Boolean(person.is_active);
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("editMaintModal")).show();
+}
+
+// ── 5. Users Management ─────────────────────────────────────────────────────
+
+async function loadUsers() {
+    const tbody = document.getElementById("adminUsersBody");
+    try {
+        const users = await adminService.listUsers(state.session.accessToken, {
+            search: state.userSearch,
+        });
+        tbody.innerHTML = "";
+        if (!users.length) {
+            renderEmptyRow(tbody, 5, "No registered users found.");
+            return;
+        }
+
+        users.forEach((u) => {
+            const tr = document.createElement("tr");
+
+            const tdName = document.createElement("td");
+            const n = document.createElement("div");
+            n.className = "fw-bold";
+            n.textContent = u.display_name;
+            const e = document.createElement("small");
+            e.className = "text-muted";
+            e.textContent = u.email;
+            tdName.append(n, e);
+
+            const tdSid = document.createElement("td");
+            tdSid.className = "fw-semibold";
+            tdSid.textContent = u.school_id || "—";
+
+            const tdProf = document.createElement("td");
+            tdProf.appendChild(
+                makePill(
+                    u.profile_completed ? "Verified ID" : "Pending ID",
+                    u.profile_completed ? "status-resolved" : "status-pending"
+                )
+            );
+
+            const tdActStatus = document.createElement("td");
+            tdActStatus.appendChild(
+                makePill(
+                    u.is_active ? "Active" : "Suspended",
+                    u.is_active ? "status-active-acct" : "status-inactive-acct"
+                )
+            );
+
+            const tdAction = document.createElement("td");
+            tdAction.className = "text-end";
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = u.is_active ? "btn-table-act danger" : "btn-table-act primary";
+            btn.textContent = u.is_active ? "Suspend" : "Reactivate";
+            btn.addEventListener("click", async () => {
+                try {
+                    await adminService.toggleUserStatus(state.session.accessToken, u.id, !u.is_active);
+                    showToast(`${u.display_name} is now ${!u.is_active ? "Active" : "Suspended"}.`, "success");
+                    await loadUsers();
+                } catch (err) {
+                    showToast(err.message || "Unable to update account status.", "error");
+                }
+            });
+            tdAction.appendChild(btn);
+
+            tr.append(tdName, tdSid, tdProf, tdActStatus, tdAction);
+            tbody.appendChild(tr);
+        });
+    } catch (err) {
+        renderEmptyRow(tbody, 5, err.message || "Failed to load users.");
+    }
+}
+
+// ── 6. Notification & Audit Logs ────────────────────────────────────────────
+
+async function loadLogs() {
+    if (state.logTab === "notifications") {
+        const tbody = document.getElementById("adminNotifLogsBody");
+        const channel = document.getElementById("logChannelFilter")?.value || "";
+        const status = document.getElementById("logStatusFilter")?.value || "";
+        try {
+            const logs = await adminService.listNotificationLogs(state.session.accessToken, {
+                channel,
+                status,
+            });
+            tbody.innerHTML = "";
+            if (!logs.length) {
+                renderEmptyRow(tbody, 7, "No notification dispatch logs recorded yet.");
+                return;
+            }
+
+            logs.forEach((l) => {
+                const tr = document.createElement("tr");
+
+                const tdTime = document.createElement("td");
+                tdTime.className = "small text-muted";
+                tdTime.textContent = fmtDate(l.sent_at);
+
+                const tdTicket = document.createElement("td");
+                tdTicket.className = "fw-bold";
+                tdTicket.textContent = l.ticket_code || l.ticket_id;
+
+                const tdRec = document.createElement("td");
+                const recName = document.createElement("div");
+                recName.className = "fw-semibold";
+                recName.textContent = l.recipient_name || l.recipient_id;
+                const recAddr = document.createElement("small");
+                recAddr.className = "text-muted";
+                recAddr.textContent = l.recipient_address;
+                tdRec.append(recName, recAddr);
+
+                const tdCh = document.createElement("td");
+                tdCh.textContent = l.channel === "sms"
+                    ? "Primary SMS"
+                    : `Gmail Failover (${l.fallback_reason || "fallback"})`;
+
+                const tdProv = document.createElement("td");
+                tdProv.textContent = l.provider;
+
+                const tdSt = document.createElement("td");
+                tdSt.appendChild(makePill(l.status, `status-${l.status}`));
+
+                const tdAct = document.createElement("td");
+                tdAct.className = "text-end";
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "btn-table-act";
+                btn.textContent = "Resend";
+                btn.addEventListener("click", async () => {
+                    try {
+                        await adminService.resendNotification(state.session.accessToken, l.id);
+                        showToast("Notification dispatch retried.", "success");
+                        await loadLogs();
+                    } catch (err) {
+                        showToast(err.message || "Resend failed.", "error");
+                    }
+                });
+                tdAct.appendChild(btn);
+
+                tr.append(tdTime, tdTicket, tdRec, tdCh, tdProv, tdSt, tdAct);
+                tbody.appendChild(tr);
+            });
+        } catch (err) {
+            renderEmptyRow(tbody, 7, err.message || "Failed to load notification logs.");
+        }
+        return;
+    }
+
+    const tbody = document.getElementById("adminAuditLogsBody");
+    const actorRole = document.getElementById("auditRoleFilter")?.value || "";
+    const entityType = document.getElementById("auditEntityFilter")?.value || "";
+    try {
+        const logs = await adminService.listAuditLogs(state.session.accessToken, {
+            actorRole,
+            entityType,
+        });
+        tbody.innerHTML = "";
+        if (!logs.length) {
+            renderEmptyRow(tbody, 5, "No audit log entries match the current filter.");
+            return;
+        }
+        logs.forEach((a) => {
+            const tr = document.createElement("tr");
+
+            const tdTime = document.createElement("td");
+            tdTime.className = "small text-muted";
+            tdTime.textContent = fmtDate(a.created_at);
+
+            const tdRole = document.createElement("td");
+            tdRole.className = "fw-bold text-uppercase small";
+            tdRole.textContent = a.actor_role;
+
+            const tdAct = document.createElement("td");
+            tdAct.className = "fw-semibold";
+            tdAct.textContent = a.action;
+
+            const tdEnt = document.createElement("td");
+            tdEnt.textContent = a.entity_id ? `${a.entity_type} (${a.entity_id.slice(0, 8)}…)` : a.entity_type;
+
+            const tdMeta = document.createElement("td");
+            tdMeta.className = "small text-muted";
+            tdMeta.textContent = formatAuditDetails(a.action, a.metadata);
+
+            tr.append(tdTime, tdRole, tdAct, tdEnt, tdMeta);
+            tbody.appendChild(tr);
+        });
+    } catch (err) {
+        renderEmptyRow(tbody, 5, err.message || "Failed to load audit logs.");
+    }
+}
+
+// ── 7. Bind Events & Modals ─────────────────────────────────────────────────
+
+function initHandlers() {
+    const appEl = document.querySelector(".dashboard-app");
+    document.getElementById("sidebarBrandToggle")?.addEventListener("click", () => {
+        appEl?.classList.toggle("sidebar-expanded");
+    });
+
+    document.querySelectorAll("[data-view-target]").forEach((link) => {
+        link.addEventListener("click", (e) => {
+            e.preventDefault();
+            switchView(link.getAttribute("data-view-target"));
+        });
+    });
+
+    document.querySelectorAll("[data-mobile-view]").forEach((tab) => {
+        tab.addEventListener("click", (e) => {
+            e.preventDefault();
+            switchView(tab.getAttribute("data-mobile-view"));
+        });
+    });
+
+    // Tickets filters
+    document.querySelectorAll("#ticketStatusPills .filter-pill").forEach((pill) => {
+        pill.addEventListener("click", () => {
+            document.querySelectorAll("#ticketStatusPills .filter-pill").forEach((p) => p.classList.remove("active"));
+            pill.classList.add("active");
+            state.ticketStatus = pill.getAttribute("data-status") || "all";
+            loadTickets();
+        });
+    });
+    document.getElementById("adminTicketCatFilter")?.addEventListener("change", (e) => {
+        state.ticketCategoryId = e.target.value;
+        loadTickets();
+    });
+
+    let ticketSearchT = null;
+    document.getElementById("adminTicketSearch")?.addEventListener("input", (e) => {
+        clearTimeout(ticketSearchT);
+        state.ticketSearch = e.target.value;
+        ticketSearchT = setTimeout(loadTickets, 280);
+    });
+
+    let maintSearchT = null;
+    document.getElementById("adminMaintSearch")?.addEventListener("input", (e) => {
+        clearTimeout(maintSearchT);
+        state.maintSearch = e.target.value;
+        maintSearchT = setTimeout(loadMaintenanceAndInvites, 280);
+    });
+
+    let userSearchT = null;
+    document.getElementById("adminUserSearch")?.addEventListener("input", (e) => {
+        clearTimeout(userSearchT);
+        state.userSearch = e.target.value;
+        userSearchT = setTimeout(loadUsers, 280);
+    });
+
+    // Invite maintenance modal
+    document.getElementById("btnOpenInviteModal")?.addEventListener("click", () => {
+        hideFeedback("inviteMaintFeedback");
+        document.getElementById("inviteMaintForm").reset();
+        renderCategoryCheckboxes("inviteCategoryChecks", []);
+        bootstrap.Modal.getOrCreateInstance(document.getElementById("inviteMaintModal")).show();
+    });
+
+    document.getElementById("inviteMaintForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideFeedback("inviteMaintFeedback");
+        const email = document.getElementById("inviteEmailInput").value.trim();
+        const department = document.getElementById("inviteDeptInput").value.trim() || null;
+        const catIds = Array.from(
+            document.querySelectorAll("#inviteCategoryChecks input:checked")
+        ).map((cb) => Number(cb.value));
+
+        if (!email) {
+            showFeedback("inviteMaintFeedback", "Technician email address is required.", "error");
+            return;
+        }
+        if (!catIds.length) {
+            showFeedback("inviteMaintFeedback", "Select at least one specialization category.", "error");
+            return;
+        }
+
+        const btn = document.getElementById("btnSubmitInvite");
+        setButtonLoading(btn, true, "Send Invitation Link");
+        try {
+            await adminService.inviteMaintenance(state.session.accessToken, {
+                email,
+                categoryIds: catIds,
+                department,
+            });
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("inviteMaintModal")).hide();
+            showToast(`Invitation email sent to ${email}!`, "success");
+            emitLiveSync("maintenance");
+            await loadMaintenanceAndInvites();
+        } catch (err) {
+            showFeedback("inviteMaintFeedback", err.message || "Unable to send invitation.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Send Invitation Link");
+        }
+    });
+
+    // Edit maintenance modal
+    document.getElementById("editMaintForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!state.editingMaintId) return;
+        hideFeedback("editMaintFeedback");
+
+        const catIds = Array.from(
+            document.querySelectorAll("#editMaintCategoryChecks input:checked")
+        ).map((cb) => Number(cb.value));
+        if (!catIds.length) {
+            showFeedback("editMaintFeedback", "Select at least one specialization category.", "error");
+            return;
+        }
+
+        const btn = document.getElementById("btnSaveMaintEdit");
+        setButtonLoading(btn, true, "Save Changes");
+        try {
+            await adminService.updateMaintenance(state.session.accessToken, state.editingMaintId, {
+                category_ids: catIds,
+                phone_number: document.getElementById("editMaintPhone").value.trim() || null,
+                department: document.getElementById("editMaintDept").value.trim() || null,
+                is_available: document.getElementById("editMaintAvail").checked,
+                is_active: document.getElementById("editMaintActive").checked,
+            });
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("editMaintModal")).hide();
+            showToast("Maintenance personnel updated.", "success");
+            emitLiveSync("maintenance");
+            await loadMaintenanceAndInvites();
+        } catch (err) {
+            showFeedback("editMaintFeedback", err.message || "Failed to update technician.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Save Changes");
+        }
+    });
+
+    // Category create / edit modal
+    document.getElementById("btnOpenNewCategoryModal")?.addEventListener("click", () => openCategoryModal(null));
+    document.getElementById("categoryForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideFeedback("categoryFeedback");
+        const name = document.getElementById("catNameInput").value.trim();
+        const description = document.getElementById("catDescInput").value.trim() || null;
+        if (name.length < 2) {
+            showFeedback("categoryFeedback", "Category name must be at least 2 characters.", "error");
+            return;
+        }
+
+        const btn = document.getElementById("btnSaveCategory");
+        setButtonLoading(btn, true, "Save Category");
+        try {
+            if (state.editingCatId) {
+                await adminService.updateCategory(state.session.accessToken, state.editingCatId, {
+                    name,
+                    description,
+                    is_active: document.getElementById("catActiveCheck").checked,
+                });
+                showToast("Category updated.", "success");
+            } else {
+                await adminService.createCategory(state.session.accessToken, { name, description });
+                showToast("Category added.", "success");
+            }
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("categoryModal")).hide();
+            emitLiveSync("categories");
+            await loadCategories();
+        } catch (err) {
+            showFeedback("categoryFeedback", err.message || "Failed to save category.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Save Category");
+        }
+    });
+
+    // Logs sub-tabs & filters
+    document.querySelectorAll(".log-tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll(".log-tab-btn").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            state.logTab = btn.getAttribute("data-log-tab") || "notifications";
+            document.getElementById("panelNotificationLogs").hidden = state.logTab !== "notifications";
+            document.getElementById("panelAuditLogs").hidden = state.logTab !== "audit";
+            loadLogs();
+        });
+    });
+    ["logChannelFilter", "logStatusFilter", "auditRoleFilter", "auditEntityFilter"].forEach((id) => {
+        document.getElementById(id)?.addEventListener("change", loadLogs);
+    });
+
+    // Profile -> Change Password via expiring Gmail reset link
+    document.getElementById("btnRequestPasswordReset")?.addEventListener("click", async function () {
+        hideFeedback("profilePasswordFeedback");
+        setButtonLoading(this, true, "Send Reset Link to Gmail");
+        try {
+            const res = await authService.requestProfilePasswordReset(state.session.accessToken);
+            showFeedback("profilePasswordFeedback", res.message, "success");
+            showToast(res.message, "success");
+        } catch (err) {
+            showFeedback("profilePasswordFeedback", err.message || "Failed to send reset link.", "error");
+        } finally {
+            setButtonLoading(this, false, "Send Reset Link to Gmail");
+        }
+    });
+
+    const handleLogout = async (e) => {
+        e.preventDefault();
+        await authService.logout(state.session.accessToken, "admin");
+        clearPortalSession("admin");
+        broadcastPortalLogout("admin", "logout");
+        window.location.href = "login.html";
+    };
+    document.getElementById("navLogout")?.addEventListener("click", handleLogout);
+    document.getElementById("mobileLogoutBtn")?.addEventListener("click", handleLogout);
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+    const session = requirePortalSession("admin", "login.html");
+    if (!session) return;
+    state.session = session;
+
+    renderProfileUi(session.profile);
+    initHandlers();
+
+    const verifyProfilePromise = authService
+        .getMe(session.accessToken)
+        .then((fresh) => {
+            updatePortalProfile("admin", fresh);
+            state.session.profile = fresh;
+            renderProfileUi(fresh);
+            return true;
+        })
+        .catch((err) => {
+            if (err?.code === "SESSION_EXPIRED") return false;
+            expirePortalSession("admin", { broadcast: true, loginPath: "login.html" });
+            return false;
+        });
+
+    await Promise.all([verifyProfilePromise, loadCategories(), loadAnalytics()]);
+
+    const refreshActiveView = () => {
+        if (state.activeView === "viewOverview") loadAnalytics();
+        else if (state.activeView === "viewTickets") loadTickets();
+        else if (state.activeView === "viewMaintenance") loadMaintenanceAndInvites();
+        else if (state.activeView === "viewUsers") loadUsers();
+        else if (state.activeView === "viewCategories") loadCategories();
+        else if (state.activeView === "viewLogs") loadLogs();
+    };
+    const syncLive = () => {
+        if (document.visibilityState !== "visible") return;
+        refreshActiveView();
+    };
+    document.addEventListener("visibilitychange", syncLive);
+    window.addEventListener("focus", syncLive);
+    onLiveSync(refreshActiveView);
+    setInterval(syncLive, 8000);
+});
+

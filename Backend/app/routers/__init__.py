@@ -1,0 +1,2 @@
+"""Thin FastAPI HTTP routers."""
+
