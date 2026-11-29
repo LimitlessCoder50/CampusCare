@@ -173,21 +173,21 @@
 
                                 <label class="rp-field">
                                     <span>Affected Asset <span class="rp-req">*</span></span>
-                                    <input type="text" id="rpAsset" maxlength="120"
+                                    <input type="text" id="rpAsset" minlength="3" maxlength="150"
                                         placeholder="e.g., Aircon Unit #2, Wall Outlet, PC #14" autocomplete="off">
                                     <small class="rp-error" id="rpAssetErr"></small>
                                 </label>
 
                                 <label class="rp-field">
                                     <span>Building <span class="rp-req">*</span></span>
-                                    <input type="text" id="rpBuilding" maxlength="100"
+                                    <input type="text" id="rpBuilding" minlength="3" maxlength="150"
                                         placeholder="e.g., IT Building" autocomplete="off">
                                     <small class="rp-error" id="rpBuildingErr"></small>
                                 </label>
 
                                 <label class="rp-field">
                                     <span>Room <span class="rp-req">*</span></span>
-                                    <input type="text" id="rpRoom" maxlength="100"
+                                    <input type="text" id="rpRoom" minlength="3" maxlength="150"
                                         placeholder="e.g., Room 201" autocomplete="off">
                                     <small class="rp-error" id="rpRoomErr"></small>
                                 </label>
@@ -204,7 +204,7 @@
 
                             <label class="rp-field">
                                 <span>Description <span class="rp-req">*</span></span>
-                                <textarea id="rpDescription" rows="4" maxlength="2000"
+                                <textarea id="rpDescription" rows="4" minlength="3" maxlength="1000"
                                     placeholder="Describe the issue clearly (what happened, exact spot, safety notes)..."></textarea>
                                 <small class="rp-error" id="rpDescriptionErr"></small>
                             </label>

@@ -14,7 +14,7 @@ const AUTH_LOGOUT_STORAGE_KEY = "cc_auth_logout_evt";
 export const INACTIVITY_TIMEOUT_MS = 90 * 60 * 1000; // 90 minutes
 export const TOKEN_EXPIRY_SKEW_SECONDS = 60; // Proactively refresh within 60s of exp
 
-const PORTAL_ROLES = ["user", "maintenance", "admin"];
+const PORTAL_ROLES = ["user", "maintenance", "supply_office", "budget_office", "admin"];
 const _liveSessionRefs = new Map();
 const _lifecycleBoundRoles = new Set();
 let _isRedirectingToLogin = false;
@@ -28,7 +28,14 @@ function activityKey(role) {
 }
 
 export function portalLoginPath(role) {
-    const dir = role === "user" ? "users" : role;
+    const dirMap = {
+        user: "users",
+        maintenance: "maintenance",
+        supply_office: "supply-office",
+        budget_office: "budget-office",
+        admin: "admin",
+    };
+    const dir = dirMap[role] || "users";
     if (typeof window !== "undefined") {
         const path = window.location.pathname || "";
         if (path.includes(`/${dir}/`)) {
@@ -153,6 +160,8 @@ export function resolveActivePortalRole(tokenHint = null) {
         const path = window.location.pathname || "";
         if (path.includes("/admin/")) return "admin";
         if (path.includes("/maintenance/")) return "maintenance";
+        if (path.includes("/supply-office/")) return "supply_office";
+        if (path.includes("/budget-office/")) return "budget_office";
         if (path.includes("/users/")) return "user";
     }
     if (tokenHint) {

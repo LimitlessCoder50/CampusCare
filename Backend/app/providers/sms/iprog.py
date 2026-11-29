@@ -2,7 +2,8 @@
 
 import httpx
 from app.core.config import Settings
-from app.providers.sms.base import SMSResult
+from app.core.exceptions import ValidationError
+from app.providers.sms.base import SMSResult, prepare_sms_phone
 
 
 class IPRogSMSProvider:
@@ -20,9 +21,18 @@ class IPRogSMSProvider:
                 status="failed",
                 error_message="iProg SMS_API_KEY is not configured.",
             )
+        try:
+            normalized = prepare_sms_phone(phone_number)
+        except ValidationError as exc:
+            return SMSResult(
+                success=False,
+                provider=self.name,
+                status="failed",
+                error_message=exc.message,
+            )
         payload = {
             "api_token": self._api_key,
-            "phone_number": phone_number.lstrip("+"),
+            "phone_number": normalized.lstrip("+"),
             "message": message,
         }
         try:

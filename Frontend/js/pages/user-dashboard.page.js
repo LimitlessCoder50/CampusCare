@@ -12,14 +12,16 @@ import {
 import {
     compressImageFile,
     emitLiveSync,
+    escapeHtml,
     formatDisplayName,
     getInitials,
     hideFeedback,
     onLiveSync,
+    safeMediaUrl,
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261121d";
+} from "../core/ui.js?v=20261125a";
 import { authService } from "../services/auth.service.js?v=20261123l";
 import { ticketService } from "../services/ticket.service.js?v=20261121b";
 
@@ -72,9 +74,10 @@ function formatRelativeDate(isoStr) {
 }
 
 function makeStatusBadge(status) {
+    const safeStatus = Object.prototype.hasOwnProperty.call(STATUS_LABELS, status) ? status : "pending";
     const span = document.createElement("span");
-    span.className = `status-pill status-${status}`;
-    span.textContent = STATUS_LABELS[status] || status;
+    span.className = `status-pill status-${safeStatus}`;
+    span.textContent = STATUS_LABELS[status] || String(status || "Pending");
     return span;
 }
 
@@ -748,20 +751,20 @@ function initReportForm() {
             setFieldErr("rpCategory", "rpCategoryErr", "Please select a category.");
             valid = false;
         }
-        if (!building) {
-            setFieldErr("rpBuilding", "rpBuildingErr", "Building name is required.");
+        if (!building || building.length < 3 || building.length > 150) {
+            setFieldErr("rpBuilding", "rpBuildingErr", "Building name must be between 3 and 150 characters.");
             valid = false;
         }
-        if (!room) {
-            setFieldErr("rpRoom", "rpRoomErr", "Room / location is required.");
+        if (!room || room.length < 3 || room.length > 150) {
+            setFieldErr("rpRoom", "rpRoomErr", "Room / location must be between 3 and 150 characters.");
             valid = false;
         }
-        if (!asset) {
-            setFieldErr("rpAsset", "rpAssetErr", "Asset name is required.");
+        if (!asset || asset.length < 3 || asset.length > 150) {
+            setFieldErr("rpAsset", "rpAssetErr", "Asset name must be between 3 and 150 characters.");
             valid = false;
         }
-        if (!description) {
-            setFieldErr("rpDescription", "rpDescriptionErr", "Problem description is required.");
+        if (!description || description.length < 3 || description.length > 1000) {
+            setFieldErr("rpDescription", "rpDescriptionErr", "Problem description must be between 3 and 1000 characters.");
             valid = false;
         }
         if (!state.selectedFile) {
@@ -835,22 +838,26 @@ async function openTicketDetailModal(ticketId) {
 
         const photoWrap = document.getElementById("tdPhotoWrap");
         const photoImg = document.getElementById("tdPhotoImg");
-        if (detail.photo_url) {
-            photoImg.src = detail.photo_url;
+        const safePhotoUrl = safeMediaUrl(detail.photo_url);
+        if (safePhotoUrl) {
+            photoImg.src = safePhotoUrl;
             photoWrap.hidden = false;
         } else {
+            photoImg.removeAttribute("src");
             photoWrap.hidden = true;
         }
 
         const resWrap = document.getElementById("tdResolutionWrap");
-        if (detail.resolution_notes || detail.resolution_photo_url) {
+        const safeResPhotoUrl = safeMediaUrl(detail.resolution_photo_url);
+        if (detail.resolution_notes || safeResPhotoUrl) {
             document.getElementById("tdResolutionNotes").textContent =
                 detail.resolution_notes || "Resolved by maintenance personnel.";
             const resImg = document.getElementById("tdResPhotoImg");
-            if (detail.resolution_photo_url) {
-                resImg.src = detail.resolution_photo_url;
+            if (safeResPhotoUrl) {
+                resImg.src = safeResPhotoUrl;
                 resImg.hidden = false;
             } else {
+                resImg.removeAttribute("src");
                 resImg.hidden = true;
             }
             resWrap.hidden = false;
@@ -888,9 +895,10 @@ async function openTicketDetailModal(ticketId) {
         document.getElementById("tdResolvedActions").hidden = detail.status !== "resolved";
         const autoConfirmEl = document.getElementById("tdAutoConfirmNotice");
         if (autoConfirmEl && detail.status === "resolved") {
+            let formatted = null;
             if (detail.resolved_at) {
                 const deadline = new Date(new Date(detail.resolved_at).getTime() + 3 * 24 * 60 * 60 * 1000);
-                const formatted = Number.isNaN(deadline.getTime())
+                formatted = Number.isNaN(deadline.getTime())
                     ? null
                     : deadline.toLocaleString(undefined, {
                           month: "short",
@@ -898,11 +906,21 @@ async function openTicketDetailModal(ticketId) {
                           hour: "2-digit",
                           minute: "2-digit",
                       });
-                autoConfirmEl.innerHTML = formatted
-                    ? `<i class="bi bi-clock-history me-1"></i> Auto-confirms and closes automatically on <strong>${formatted}</strong> if no action is taken (3 days after resolution).`
-                    : `<i class="bi bi-clock-history me-1"></i> Auto-confirms and closes automatically 3 days after resolution if no action is taken.`;
+            }
+            autoConfirmEl.textContent = "";
+            const icon = document.createElement("i");
+            icon.className = "bi bi-clock-history me-1";
+            autoConfirmEl.appendChild(icon);
+            if (formatted) {
+                autoConfirmEl.appendChild(document.createTextNode(" Auto-confirms and closes automatically on "));
+                const strong = document.createElement("strong");
+                strong.textContent = escapeHtml(formatted) === formatted ? formatted : formatted;
+                autoConfirmEl.appendChild(strong);
+                autoConfirmEl.appendChild(document.createTextNode(" if no action is taken (3 days after resolution)."));
             } else {
-                autoConfirmEl.innerHTML = `<i class="bi bi-clock-history me-1"></i> Auto-confirms and closes automatically 3 days after resolution if no action is taken.`;
+                autoConfirmEl.appendChild(
+                    document.createTextNode(" Auto-confirms and closes automatically 3 days after resolution if no action is taken.")
+                );
             }
         }
         document.getElementById("tdReopenForm").hidden = true;

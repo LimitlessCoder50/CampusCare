@@ -109,6 +109,14 @@ export const authService = {
         });
     },
 
+    async changePassword(token, currentPassword, newPassword) {
+        return apiRequest("/auth/profile/change-password", {
+            method: "POST",
+            token,
+            body: { current_password: currentPassword, new_password: newPassword },
+        });
+    },
+
     async verifyResetToken(token) {
         const qs = new URLSearchParams({ token }).toString();
         return apiRequest(`/auth/reset-password/verify?${qs}`);
@@ -129,6 +137,19 @@ export const authService = {
 
     async activateMaintenanceAccount(payload) {
         return apiRequest("/auth/maintenance/invitation/activate", {
+            method: "POST",
+            body: payload,
+        });
+    },
+
+    // Supply Office & Budget Office Email Invite Activation
+    async verifyOfficeInvite(token) {
+        const qs = new URLSearchParams({ token }).toString();
+        return apiRequest(`/auth/office/invitation/verify?${qs}`);
+    },
+
+    async activateOfficeAccount(payload) {
+        return apiRequest("/auth/office/invitation/activate", {
             method: "POST",
             body: payload,
         });

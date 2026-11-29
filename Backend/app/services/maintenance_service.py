@@ -12,8 +12,10 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.providers.storage.base import StorageProvider
+from app.repositories.budget_repo import BudgetRepository
 from app.repositories.category_repo import CategoryRepository
 from app.repositories.maintenance_repo import MaintenanceRepository
+from app.repositories.supply_repo import SupplyRepository
 from app.repositories.ticket_repo import TicketRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.auth import ActorProfileResponse, CategoryBadge
@@ -28,9 +30,19 @@ from app.schemas.maintenance import (
     MaintenanceTicketDetail,
     MaintenanceTicketSummary,
 )
+from app.schemas.supply import PartsRequestSummary
 from app.schemas.ticket import TicketUpdateItem
 from app.services.audit_service import AuditService
 from app.services.ticket_service import auto_confirm_overdue_rows
+
+_PROCUREMENT_LABELS: dict[str, str] = {
+    "pending_supply": "Awaiting Supply",
+    "awaiting_budget": "Awaiting Budget",
+    "ordered": "Ordered — Awaiting Arrival",
+    "arrived": "Arrived at Supply",
+    "issued": "Parts Issued",
+    "budget_rejected": "Budget Declined",
+}
 
 
 class MaintenanceService:
@@ -46,6 +58,8 @@ class MaintenanceService:
         category_repo: CategoryRepository,
         storage: StorageProvider,
         audit_service: AuditService,
+        supply_repo: SupplyRepository | None = None,
+        budget_repo: BudgetRepository | None = None,
     ) -> None:
         self._settings = settings
         self._tickets = ticket_repo
@@ -54,6 +68,8 @@ class MaintenanceService:
         self._categories = category_repo
         self._storage = storage
         self._audit = audit_service
+        self._supply = supply_repo
+        self._budget = budget_repo
 
     # ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -93,6 +109,7 @@ class MaintenanceService:
         reopen_info: tuple[bool, str | None, str | None] = (False, None, None),
         photo_url: str | None = None,
         res_photo_url: str | None = None,
+        procurement_status: str | None = None,
     ) -> MaintenanceTicketSummary:
         cat_id = int(row["category_id"])
         cat_name = cat_map.get(cat_id, {}).get("name", "General")
@@ -156,7 +173,51 @@ class MaintenanceService:
             is_reopened=is_reopened,
             reopen_reason=reopen_reason,
             reopened_at=reopened_at,
+            procurement_status=procurement_status,
+            procurement_label=_PROCUREMENT_LABELS.get(procurement_status) if procurement_status else None,
         )
+
+    async def get_supply_catalog(self) -> dict[str, Any]:
+        if not self._supply or not self._budget:
+            return {"parts": [], "assets": [], "departments": []}
+        parts, assets, depts, cat_map, dept_map = await asyncio.gather(
+            self._supply.list_parts(active_only=True),
+            self._supply.list_assets(),
+            self._budget.list_departments(active_only=True),
+            self._categories.list_all_map(),
+            self._budget.get_departments_map(),
+        )
+        return {
+            "parts": [
+                {
+                    "id": str(p["id"]),
+                    "sku": p["sku"],
+                    "name": p["name"],
+                    "category_id": int(p["category_id"]),
+                    "category_name": cat_map.get(int(p["category_id"]), {}).get("name", "General"),
+                    "quantity_on_hand": int(p.get("quantity_on_hand") or 0),
+                    "unit": p.get("unit") or "pcs",
+                }
+                for p in parts
+            ],
+            "assets": [
+                {
+                    "id": str(a["id"]),
+                    "asset_tag": a["asset_tag"],
+                    "name": a["name"],
+                    "department_id": int(a["department_id"]),
+                    "department_name": dept_map.get(int(a["department_id"]), {}).get("name", ""),
+                    "building": a["building"],
+                    "room": a["room"],
+                }
+                for a in assets
+                if a.get("status") != "retired"
+            ],
+            "departments": [
+                {"id": int(d["id"]), "code": d["code"], "name": d["name"]}
+                for d in depts
+            ],
+        }
 
     async def _build_detail(
         self,
@@ -170,16 +231,24 @@ class MaintenanceService:
                 return None
             return await self._maintenance.get_by_id(assigned_to)
 
-        cat_map, user_map, raw_updates, photo_url, res_photo_url, tech_row = await asyncio.gather(
+        cat_map, user_map, raw_updates, photo_url, res_photo_url, tech_row, raw_parts_reqs = await asyncio.gather(
             self._categories.list_all_map(),
             self._users.list_by_ids([str(row["reporter_id"])]),
             self._tickets.list_ticket_updates(str(row["id"])),
             self._storage.get_signed_url(row.get("photo_url")),
             self._storage.get_signed_url(row.get("resolution_photo_url")),
             _load_tech(),
+            self._supply.list_parts_requests_by_ticket_ids([str(row["id"])])
+            if self._supply
+            else asyncio.sleep(0, result=[]),
         )
         tech_map = {assigned_to: tech_row} if (assigned_to and tech_row) else {}
         reopen_info = self._extract_reopen_info(raw_updates)
+        latest_proc = (
+            raw_parts_reqs[0].get("status")
+            if raw_parts_reqs and row.get("status") in ("in_progress", "on_hold")
+            else None
+        )
         summary = self._build_summary_sync(
             row,
             personnel=personnel,
@@ -190,6 +259,7 @@ class MaintenanceService:
             reopen_info=reopen_info,
             photo_url=photo_url,
             res_photo_url=res_photo_url,
+            procurement_status=latest_proc,
         )
         updates = [
             TicketUpdateItem(
@@ -203,7 +273,66 @@ class MaintenanceService:
             )
             for u in raw_updates
         ]
-        return MaintenanceTicketDetail(**summary.model_dump(), updates=updates)
+        parts_summaries: list[PartsRequestSummary] = []
+        if raw_parts_reqs:
+            dept_map = await self._budget.get_departments_map() if self._budget else {}
+            budget_map = (
+                await self._budget.list_budget_requests_by_parts_ids([str(pr["id"]) for pr in raw_parts_reqs])
+                if self._budget
+                else {}
+            )
+            for pr in raw_parts_reqs:
+                dept_id = int(pr["department_id"]) if pr.get("department_id") else None
+                b_row = budget_map.get(str(pr["id"]))
+                linked_b = None
+                if b_row:
+                    from app.schemas.supply import LinkedBudgetSummary
+                    bdid = int(b_row["department_id"])
+                    linked_b = LinkedBudgetSummary(
+                        id=str(b_row["id"]),
+                        budget_code=b_row["budget_code"],
+                        department_id=bdid,
+                        department_name=dept_map.get(bdid, {}).get("name", f"Dept #{bdid}"),
+                        fiscal_year=int(b_row["fiscal_year"]),
+                        estimated_cost=round(float(b_row["estimated_cost"]), 2),
+                        approved_amount=(
+                            round(float(b_row["approved_amount"]), 2)
+                            if b_row.get("approved_amount") is not None
+                            else None
+                        ),
+                        status=b_row["status"],
+                        order_reference=b_row.get("order_reference"),
+                        expected_delivery_date=b_row.get("expected_delivery_date"),
+                        budget_remarks=b_row.get("budget_remarks"),
+                        reviewed_at=str(b_row["reviewed_at"]) if b_row.get("reviewed_at") else None,
+                    )
+                parts_summaries.append(
+                    PartsRequestSummary(
+                        id=str(pr["id"]),
+                        request_code=pr["request_code"],
+                        ticket_id=str(pr["ticket_id"]),
+                        ticket_code=row["ticket_code"],
+                        ticket_asset=row["asset"],
+                        ticket_building=row["building"],
+                        ticket_room=row["room"],
+                        requester_name=personnel.display_name,
+                        asset_id=str(pr["asset_id"]) if pr.get("asset_id") else None,
+                        spare_part_id=str(pr["spare_part_id"]) if pr.get("spare_part_id") else None,
+                        department_id=dept_id,
+                        department_name=dept_map.get(dept_id, {}).get("name") if dept_id else None,
+                        request_type=pr["request_type"],
+                        item_name=pr["item_name"],
+                        quantity=int(pr.get("quantity") or 1),
+                        justification=pr["justification"],
+                        status=pr["status"],
+                        supply_remarks=pr.get("supply_remarks"),
+                        arrived_at=str(pr["arrived_at"]) if pr.get("arrived_at") else None,
+                        issued_at=str(pr["issued_at"]) if pr.get("issued_at") else None,
+                        created_at=str(pr.get("created_at") or ""),
+                        budget_request=linked_b,
+                    )
+                )
+        return MaintenanceTicketDetail(**summary.model_dump(), updates=updates, parts_requests=parts_summaries)
 
     # ── Queue & Detail ──────────────────────────────────────────────────────
 
@@ -245,13 +374,21 @@ class MaintenanceService:
             if r.get("assigned_to") and str(r["assigned_to"]) != personnel.id
         ]
 
-        user_map, tech_map, user_updates = await asyncio.gather(
+        user_map, tech_map, user_updates, parts_reqs = await asyncio.gather(
             self._users.list_by_ids(all_reporter_ids),
             self._maintenance.list_by_ids(other_tech_ids) if other_tech_ids else asyncio.sleep(0, result={}),
             self._tickets.list_updates_for_tickets(all_ids, actor_roles=["user"], limit=300)
             if all_ids
             else asyncio.sleep(0, result=[]),
+            self._supply.list_parts_requests_by_ticket_ids(all_ids)
+            if (self._supply and all_ids)
+            else asyncio.sleep(0, result=[]),
         )
+        latest_proc_by_ticket: dict[str, str] = {}
+        for pr in parts_reqs:
+            ptid = str(pr.get("ticket_id") or "")
+            if ptid and ptid not in latest_proc_by_ticket:
+                latest_proc_by_ticket[ptid] = str(pr.get("status") or "")
 
         updates_by_ticket: dict[str, list[dict[str, Any]]] = {}
         for upd in user_updates:
@@ -331,6 +468,11 @@ class MaintenanceService:
                 reopen_info=reopen_map.get(str(r["id"]), (False, None, None)),
                 photo_url=None,
                 res_photo_url=None,
+                procurement_status=(
+                    latest_proc_by_ticket.get(str(r["id"]))
+                    if r.get("status") in ("in_progress", "on_hold")
+                    else None
+                ),
             )
             for r in scoped_rows
         ]
@@ -487,9 +629,9 @@ class MaintenanceService:
                     "Please enter technician resolution notes (at least 5 characters).",
                     code="RESOLUTION_NOTES_REQUIRED",
                 )
-            if len(clean_notes) > 2000:
+            if len(clean_notes) > 1000:
                 raise ValidationError(
-                    "Resolution notes must not exceed 2000 characters.",
+                    "Resolution notes must not exceed 1000 characters.",
                     code="FIELD_TOO_LONG",
                 )
             if not photo_bytes:

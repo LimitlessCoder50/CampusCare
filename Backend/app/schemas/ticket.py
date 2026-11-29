@@ -1,7 +1,9 @@
 """Ticketing, duplicate awareness, status history, and reporter feedback schemas."""
 
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.common import clean_optional_text, clean_required_text
 
 TicketStatus = Literal[
     "pending",
@@ -14,10 +16,27 @@ TicketStatus = Literal[
 
 
 def _clean_opt(value: str | None) -> str | None:
-    if value is None:
-        return None
-    cleaned = value.strip()
-    return cleaned or None
+    return clean_optional_text(value)
+
+
+class TicketCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    category_id: int = Field(ge=1)
+    building: str = Field(min_length=3, max_length=150)
+    room: str = Field(min_length=3, max_length=150)
+    asset: str = Field(min_length=3, max_length=150)
+    description: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("building", "room", "asset")
+    @classmethod
+    def _clean_location_field(cls, value: str) -> str:
+        return clean_required_text(value, min_length=3, label="Location/Asset")
+
+    @field_validator("description")
+    @classmethod
+    def _clean_description(cls, value: str) -> str:
+        return clean_required_text(value, min_length=3, label="Description")
 
 
 class TicketUpdateItem(BaseModel):
@@ -87,6 +106,8 @@ class UserDashboardFeedResponse(BaseModel):
 
 
 class TicketFeedbackRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     rating: int = Field(ge=1, le=5)
     confirm_close: bool = True
     remarks: str | None = Field(default=None, max_length=500)
@@ -94,28 +115,29 @@ class TicketFeedbackRequest(BaseModel):
     @field_validator("remarks")
     @classmethod
     def _strip_remarks(cls, value: str | None) -> str | None:
-        return _clean_opt(value)
+        return clean_optional_text(value)
 
 
 class TicketReopenRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     reason: str = Field(min_length=5, max_length=500)
 
     @field_validator("reason")
     @classmethod
     def _strip_reason(cls, value: str) -> str:
-        cleaned = value.strip()
-        if len(cleaned) < 5:
-            raise ValueError("Please provide a brief reason (at least 5 characters).")
-        return cleaned
+        return clean_required_text(value, min_length=5, label="Reopen reason")
 
 
 class TicketCancelRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     reason: str | None = Field(default=None, max_length=500)
 
     @field_validator("reason")
     @classmethod
     def _strip_cancel_reason(cls, value: str | None) -> str | None:
-        return _clean_opt(value)
+        return clean_optional_text(value)
 
 
 class UserAlertItem(BaseModel):
@@ -133,4 +155,3 @@ class UserAlertItem(BaseModel):
     message: str
     action_required: bool = False
     created_at: str
-

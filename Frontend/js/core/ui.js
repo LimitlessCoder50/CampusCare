@@ -2,6 +2,28 @@
  * CampusCare V1 — Shared UI Helpers (Modals, Toasts, Validation, OTP, Password Strength)
  */
 
+const _HTML_ESCAPE_MAP = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+    "`": "&#96;",
+};
+
+export function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"'`]/g, (ch) => _HTML_ESCAPE_MAP[ch]);
+}
+
+export function safeMediaUrl(url) {
+    if (!url || typeof url !== "string") return "";
+    const trimmed = url.trim();
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("/")) {
+        return trimmed;
+    }
+    return "";
+}
+
 export function formatDisplayName(profile, fallback = "User") {
     if (!profile) return fallback;
     const parts = [profile.first_name, profile.middle_name, profile.last_name]
@@ -139,7 +161,11 @@ export function setButtonLoading(btn, isLoading, defaultText = "Submit") {
         btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span> Processing...`;
     } else {
         btn.disabled = false;
-        btn.innerHTML = btn.dataset.originalHtml || defaultText;
+        if (btn.dataset.originalHtml) {
+            btn.innerHTML = btn.dataset.originalHtml;
+        } else {
+            btn.textContent = defaultText;
+        }
     }
 }
 

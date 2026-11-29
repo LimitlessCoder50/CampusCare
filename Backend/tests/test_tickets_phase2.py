@@ -90,7 +90,7 @@ class Phase2FakeSupabaseGateway:
         order: str | None = None,
         limit: int | None = None,
     ) -> list[dict]:
-        rows = [dict(r) for r in self.tables[table] if self._matches(r, filters)]
+        rows = [dict(r) for r in self.tables.get(table, []) if self._matches(r, filters)]
         if table == "maintenance_specialties" and "categories(" in columns:
             cat_map = {c["id"]: c for c in self.tables["categories"]}
             for r in rows:
@@ -132,13 +132,13 @@ class Phase2FakeSupabaseGateway:
             for existing in self.tables[table]:
                 if existing["email"].lower() == row["email"].lower():
                     raise ConflictError("Duplicate email")
-        self.tables[table].append(row)
+        self.tables.setdefault(table, []).append(row)
         return dict(row)
 
     async def update(self, table: str, *, filters: dict[str, str], payload: dict) -> list[dict]:
         updated = []
         now_iso = datetime.now(timezone.utc).isoformat()
-        for r in self.tables[table]:
+        for r in self.tables.get(table, []):
             if self._matches(r, filters):
                 r.update(payload)
                 if table == "tickets":

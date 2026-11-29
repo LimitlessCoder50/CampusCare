@@ -32,16 +32,21 @@ from app.providers.email.templates import (
 from app.repositories.admin_repo import AdminRepository
 from app.repositories.category_repo import CategoryRepository
 from app.repositories.maintenance_repo import MaintenanceRepository
+from app.repositories.office_repo import OfficeRepository
 from app.repositories.token_repo import TokenRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.auth import (
     ActorProfileResponse,
     AuthSessionResponse,
     CategoryBadge,
+    ChangePasswordRequest,
     ForgotPasswordRequest,
     GoogleSyncRequest,
     MaintenanceActivateRequest,
     MaintenanceInviteVerifyResponse,
+    OfficeActivateRequest,
+    OfficeInviteVerifyResponse,
+    OfficeRole,
     PortalLoginRequest,
     PortalRole,
     RegisterInitRequest,
@@ -59,12 +64,16 @@ from app.services.audit_service import AuditService
 _PORTAL_LABELS: dict[PortalRole, str] = {
     "user": "Student / Faculty Portal",
     "maintenance": "Maintenance Personnel Portal",
+    "supply_office": "Supply Office Portal",
+    "budget_office": "Budget Office Portal",
     "admin": "Administrator Portal",
 }
 
 _PORTAL_LOGIN_PATHS: dict[PortalRole, str] = {
     "user": "/users/login.html",
     "maintenance": "/maintenance/login.html",
+    "supply_office": "/supply-office/login.html",
+    "budget_office": "/budget-office/login.html",
     "admin": "/admin/login.html",
 }
 
@@ -92,6 +101,7 @@ class AuthService:
         category_repo: CategoryRepository,
         token_repo: TokenRepository,
         audit_service: AuditService,
+        office_repo: OfficeRepository | None = None,
     ) -> None:
         self._settings = settings
         self._db = db
@@ -102,6 +112,7 @@ class AuthService:
         self._categories = category_repo
         self._tokens = token_repo
         self._audit = audit_service
+        self._offices = office_repo or OfficeRepository(db)
 
     # ── Shared Helpers ──────────────────────────────────────────────────────
 
@@ -109,6 +120,7 @@ class AuthService:
         return bool(
             await self._users.get_by_email(email)
             or await self._maintenance.get_by_email(email)
+            or await self._offices.find_by_email_any(email)
             or await self._admins.get_by_email(email)
         )
 
@@ -117,6 +129,8 @@ class AuthService:
             return await self._users.get_by_id(user_id)
         if role == "maintenance":
             return await self._maintenance.get_by_id(user_id)
+        if role in ("supply_office", "budget_office"):
+            return await self._offices.get_by_id(role, user_id)
         return await self._admins.get_by_id(user_id)
 
     async def _get_actor_row_by_email(self, email: str, role: PortalRole) -> dict[str, Any] | None:
@@ -124,6 +138,8 @@ class AuthService:
             return await self._users.get_by_email(email)
         if role == "maintenance":
             return await self._maintenance.get_by_email(email)
+        if role in ("supply_office", "budget_office"):
+            return await self._offices.get_by_email(role, email)
         return await self._admins.get_by_email(email)
 
     async def build_actor_profile(self, role: PortalRole, row: dict[str, Any]) -> ActorProfileResponse:
@@ -153,6 +169,17 @@ class AuthService:
                 phone_number=row.get("phone_number"),
                 is_available=bool(row.get("is_available", True)),
                 specialties=specs,
+                is_active=bool(row.get("is_active", True)),
+            )
+        if role in ("supply_office", "budget_office"):
+            return ActorProfileResponse(
+                id=str(row["id"]),
+                role=role,
+                email=row["email"],
+                first_name=row["first_name"],
+                middle_name=row.get("middle_name"),
+                last_name=row["last_name"],
+                phone_number=row.get("phone_number"),
                 is_active=bool(row.get("is_active", True)),
             )
         return ActorProfileResponse(
@@ -635,6 +662,38 @@ class AuthService:
             message=f"A time-limited password reset link has been sent to {actor.email}."
         )
 
+    async def change_password(
+        self,
+        *,
+        actor: ActorProfileResponse,
+        payload: ChangePasswordRequest,
+        ip_address: str | None = None,
+    ) -> MessageResponse:
+        try:
+            await self._db.sign_in_with_password(actor.email, payload.current_password)
+        except AuthenticationError as exc:
+            raise ValidationError(
+                "Current password is incorrect.",
+                code="INVALID_CURRENT_PASSWORD",
+            ) from exc
+
+        if payload.new_password == payload.current_password:
+            raise ValidationError(
+                "New password must be different from your current password.",
+                code="SAME_PASSWORD",
+            )
+
+        await self._db.admin_update_password(actor.id, payload.new_password)
+        await self._audit.record(
+            actor_id=actor.id,
+            actor_role=actor.role,
+            action="PASSWORD_CHANGED",
+            entity_type="auth",
+            entity_id=actor.id,
+            ip_address=ip_address,
+        )
+        return MessageResponse(message="Your password has been updated successfully.")
+
     async def _validate_reset_token(self, raw_token: str) -> dict[str, Any]:
         record = await self._tokens.get_reset_by_hash(hash_token(raw_token))
         if not record:
@@ -781,4 +840,85 @@ class AuthService:
         )
 
         return await self.build_actor_profile("maintenance", row)
+
+    # ── 6. Supply Office & Budget Office Invitation Verification/Activation ─
+
+    async def _validate_office_invitation_token(self, raw_token: str) -> dict[str, Any]:
+        inv = await self._offices.get_invitation_by_hash(hash_token(raw_token))
+        if not inv:
+            raise ValidationError("Invitation link is invalid.", code="INVITE_INVALID")
+        status = inv.get("status")
+        if status == "accepted":
+            raise ValidationError("This invitation has already been used.", code="INVITE_USED")
+        if status == "revoked":
+            raise ValidationError("This invitation has been revoked by an administrator.", code="INVITE_REVOKED")
+        if status == "expired" or _parse_iso_dt(inv["expires_at"]) <= datetime.now(timezone.utc):
+            if status == "pending":
+                await self._offices.mark_invitation_expired(str(inv["id"]))
+            raise ValidationError("This invitation link has expired.", code="INVITE_EXPIRED")
+        return inv
+
+    async def verify_office_invite(self, raw_token: str) -> OfficeInviteVerifyResponse:
+        inv = await self._validate_office_invitation_token(raw_token)
+        role: OfficeRole = inv["role"]
+        return OfficeInviteVerifyResponse(
+            valid=True,
+            role=role,
+            email=inv["email"],
+        )
+
+    async def activate_office_invite(
+        self,
+        payload: OfficeActivateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> ActorProfileResponse:
+        inv = await self._validate_office_invitation_token(payload.token)
+        role: OfficeRole = inv["role"]
+        email = str(inv["email"]).strip().lower()
+
+        if await self._email_exists_anywhere(email):
+            raise ConflictError("An account with this email address already exists.")
+
+        phone_number = normalize_ph_phone(payload.phone_number)
+        created_auth = await self._db.admin_create_user(
+            email=email,
+            password=payload.password,
+            user_metadata={
+                "first_name": payload.first_name,
+                "middle_name": payload.middle_name,
+                "last_name": payload.last_name,
+            },
+            email_confirm=True,
+        )
+        personnel_id = str(created_auth["id"])
+
+        try:
+            row = await self._offices.create_personnel(
+                role=role,
+                personnel_id=personnel_id,
+                email=email,
+                first_name=payload.first_name,
+                middle_name=payload.middle_name,
+                last_name=payload.last_name,
+                phone_number=phone_number,
+            )
+        except Exception:
+            await self._db.admin_delete_user(personnel_id)
+            raise
+
+        await self._offices.mark_invitation_accepted(
+            str(inv["id"]),
+            datetime.now(timezone.utc).isoformat(),
+        )
+        await self._audit.record(
+            actor_id=personnel_id,
+            actor_role=role,
+            action="OFFICE_PERSONNEL_ACTIVATED",
+            entity_type=role,
+            entity_id=personnel_id,
+            metadata={"email": email, "role": role, "has_phone": bool(phone_number)},
+            ip_address=ip_address,
+        )
+        return await self.build_actor_profile(role, row)
 

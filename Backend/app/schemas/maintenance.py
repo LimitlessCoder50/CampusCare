@@ -1,12 +1,12 @@
 """Maintenance personnel queue, claim, status transition, availability, and profile schemas."""
 
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.exceptions import ValidationError
-from app.core.security import normalize_ph_phone
 from app.schemas.auth import CategoryBadge
-from app.schemas.ticket import TicketSummaryResponse, TicketUpdateItem, _clean_opt
+from app.schemas.common import clean_optional_text, validate_optional_ph_phone
+from app.schemas.supply import PartsRequestSummary
+from app.schemas.ticket import TicketSummaryResponse, TicketUpdateItem
 
 MaintenanceScope = Literal["all", "available", "mine", "reopened"]
 MaintenanceTargetStatus = Literal["in_progress", "on_hold", "resolved"]
@@ -22,12 +22,15 @@ class MaintenanceTicketSummary(TicketSummaryResponse):
     is_reopened: bool = False
     reopen_reason: str | None = None
     reopened_at: str | None = None
+    procurement_status: str | None = None
+    procurement_label: str | None = None
 
 
 class MaintenanceTicketDetail(MaintenanceTicketSummary):
     """Full ticket view with chronological update timeline for maintenance staff."""
 
     updates: list[TicketUpdateItem] = Field(default_factory=list)
+    parts_requests: list[PartsRequestSummary] = Field(default_factory=list)
 
 
 class MaintenanceDashboardStats(BaseModel):
@@ -46,7 +49,22 @@ class MaintenanceQueueResponse(BaseModel):
     tickets: list[MaintenanceTicketSummary] = Field(default_factory=list)
 
 
+class MaintenanceStatusUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    status: MaintenanceTargetStatus
+    remarks: str | None = Field(default=None, max_length=500)
+    resolution_notes: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("remarks", "resolution_notes")
+    @classmethod
+    def _clean_notes(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
 class MaintenanceAvailabilityRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     is_available: bool
 
 
@@ -58,22 +76,17 @@ class MaintenanceAvailabilityResponse(BaseModel):
 class MaintenanceProfileUpdateRequest(BaseModel):
     """Editable maintenance contact fields only; specialties remain strictly Admin-managed."""
 
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     phone_number: str | None = Field(default=None, max_length=25)
     department: str | None = Field(default=None, max_length=120)
 
     @field_validator("phone_number")
     @classmethod
     def _validate_phone(cls, value: str | None) -> str | None:
-        cleaned = _clean_opt(value)
-        if cleaned is None:
-            return None
-        try:
-            return normalize_ph_phone(cleaned)
-        except ValidationError as exc:
-            raise ValueError(exc.message) from exc
+        return validate_optional_ph_phone(value)
 
     @field_validator("department")
     @classmethod
     def _strip_department(cls, value: str | None) -> str | None:
-        return _clean_opt(value)
-
+        return clean_optional_text(value)

@@ -2,7 +2,8 @@
 
 import httpx
 from app.core.config import Settings
-from app.providers.sms.base import SMSResult
+from app.core.exceptions import ValidationError
+from app.providers.sms.base import SMSResult, prepare_sms_phone
 
 
 class PhilSMSProvider:
@@ -21,13 +22,22 @@ class PhilSMSProvider:
                 status="failed",
                 error_message="PhilSMS SMS_API_KEY is not configured.",
             )
+        try:
+            normalized = prepare_sms_phone(phone_number)
+        except ValidationError as exc:
+            return SMSResult(
+                success=False,
+                provider=self.name,
+                status="failed",
+                error_message=exc.message,
+            )
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
         payload = {
-            "recipient": phone_number.lstrip("+"),
+            "recipient": normalized.lstrip("+"),
             "sender_id": self._sender or "PhilSMS",
             "type": "plain",
             "message": message,

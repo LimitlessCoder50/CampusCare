@@ -15,10 +15,11 @@ import {
     getInitials,
     hideFeedback,
     onLiveSync,
+    safeMediaUrl,
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261121d";
+} from "../core/ui.js?v=20261125a";
 import { adminService } from "../services/admin.service.js";
 import { authService } from "../services/auth.service.js";
 
@@ -39,11 +40,13 @@ const state = {
     ticketStatus: "all",
     ticketCategoryId: "",
     ticketSearch: "",
-    maintSearch: "",
-    userSearch: "",
+    userRoleFilter: "all",
+    unifiedUserSearch: "",
     activeTicket: null,
     editingMaintId: null,
+    editingOffice: null,
     editingCatId: null,
+    editingDeptId: null,
     logTab: "notifications",
     charts: {
         status: null,
@@ -151,6 +154,42 @@ function formatAuditDetails(action, metadata) {
             return `Set status to ${m.is_available ? "On Duty" : "Off Duty"}`;
         case "MAINTENANCE_PROFILE_UPDATED":
             return `Updated contact details${m.department ? ` (${m.department})` : ""}`;
+        case "OFFICE_STAFF_INVITED":
+            return `Invited ${m.email || "staff"} (${m.role || "office"})`;
+        case "OFFICE_INVITE_RESENT":
+            return `Resent invite to ${m.email || "staff"}`;
+        case "OFFICE_INVITE_REVOKED":
+            return `Revoked invite for ${m.email || "staff"}`;
+        case "OFFICE_STAFF_ACTIVATED":
+            return `Activated ${m.role || "office"} account${m.email ? ` (${m.email})` : ""}`;
+        case "OFFICE_STAFF_UPDATED":
+            return `Updated ${m.role || "office"} account${typeof m.is_active === "boolean" ? (m.is_active ? " (active)" : " (inactive)") : ""}`;
+        case "DEPARTMENT_CREATED":
+            return `Added department ${m.code || ""} — ${m.name || ""}`.trim();
+        case "DEPARTMENT_UPDATED":
+            return `Updated department ${m.code || m.name || ""}`.trim();
+        case "SPARE_PART_CREATED":
+        case "SPARE_PART_UPDATED":
+            return `Spare part ${m.sku || m.name || ""} (qty: ${m.quantity_on_hand ?? "—"})`;
+        case "ASSET_CREATED":
+        case "ASSET_UPDATED":
+            return `Asset ${m.asset_tag || m.name || ""}`.trim();
+        case "PARTS_REQUEST_CREATED":
+            return `${m.request_code || "Parts req"} for ${m.ticket_code || "ticket"}: ${m.item_name || ""}`;
+        case "PARTS_REQUEST_ISSUED":
+            return `Issued ${m.request_code || "parts"}${m.quantity ? ` (×${m.quantity})` : ""}`;
+        case "PARTS_REQUEST_ESCALATED":
+            return `Escalated ${m.request_code || "request"} to Budget Office${m.budget_code ? ` (${m.budget_code})` : ""}`;
+        case "PARTS_REQUEST_RECEIVED":
+            return `Received ${m.request_code || "items"} at Supply Office`;
+        case "BUDGET_ALLOCATION_UPSERTED":
+            return `Department budget FY ${m.fiscal_year || ""}: PHP ${m.allocated_amount ?? "—"}`;
+        case "BUDGET_REQUEST_APPROVED":
+            return `Approved ${m.budget_code || "request"} (PHP ${m.approved_amount ?? "—"})`;
+        case "BUDGET_REQUEST_REJECTED":
+            return `Declined ${m.budget_code || "request"}`;
+        case "BUDGET_REQUEST_ORDERED":
+            return `Ordered ${m.budget_code || "request"}${m.po_reference ? ` (PO: ${m.po_reference})` : ""}`;
         default: {
             const entries = Object.entries(m)
                 .filter(([, v]) => v !== null && v !== undefined && v !== "")
@@ -212,9 +251,11 @@ function switchView(viewId) {
 
     if (viewId === "viewOverview") loadAnalytics();
     if (viewId === "viewTickets") loadTickets();
-    if (viewId === "viewMaintenance") loadMaintenanceAndInvites();
-    if (viewId === "viewUsers") loadUsers();
-    if (viewId === "viewCategories") loadCategories();
+    if (viewId === "viewUsers") loadUnifiedUsers();
+    if (viewId === "viewCategories") {
+        loadCategories();
+        loadDepartments();
+    }
     if (viewId === "viewLogs") loadLogs();
 }
 
@@ -456,6 +497,65 @@ function openCategoryModal(cat = null) {
     bootstrap.Modal.getOrCreateInstance(document.getElementById("categoryModal")).show();
 }
 
+async function loadDepartments() {
+    const tbody = document.getElementById("adminDepartmentsBody");
+    if (!tbody) return;
+    try {
+        const depts = await adminService.listDepartments(state.session.accessToken);
+        tbody.innerHTML = "";
+        if (!depts.length) {
+            renderEmptyRow(tbody, 4, "No campus departments configured yet.");
+            return;
+        }
+        depts.forEach((dept) => {
+            const tr = document.createElement("tr");
+
+            const tdCode = document.createElement("td");
+            tdCode.className = "fw-bold";
+            tdCode.textContent = dept.code;
+
+            const tdName = document.createElement("td");
+            tdName.className = "fw-semibold";
+            tdName.textContent = dept.name;
+
+            const tdStatus = document.createElement("td");
+            tdStatus.appendChild(
+                makePill(
+                    dept.is_active ? "Active" : "Inactive",
+                    dept.is_active ? "status-active-acct" : "status-inactive-acct"
+                )
+            );
+
+            const tdAct = document.createElement("td");
+            tdAct.className = "text-end";
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "btn-table-act";
+            editBtn.textContent = "Edit";
+            editBtn.addEventListener("click", () => openDepartmentModal(dept));
+            tdAct.appendChild(editBtn);
+
+            tr.append(tdCode, tdName, tdStatus, tdAct);
+            tbody.appendChild(tr);
+        });
+    } catch (err) {
+        renderEmptyRow(tbody, 4, err.message || "Failed to load departments.");
+    }
+}
+
+function openDepartmentModal(dept = null) {
+    state.editingDeptId = dept ? dept.id : null;
+    hideFeedback("departmentFeedback");
+    document.getElementById("departmentModalTitle").textContent = dept
+        ? `Edit Department (${dept.code})`
+        : "Add Campus Department";
+    document.getElementById("deptCodeInput").value = dept ? dept.code : "";
+    document.getElementById("deptNameInput").value = dept ? dept.name : "";
+    document.getElementById("deptActiveWrap").hidden = !dept;
+    document.getElementById("deptActiveCheck").checked = dept ? Boolean(dept.is_active) : true;
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("departmentModal")).show();
+}
+
 // ── 3. All Tickets & Manual Override ────────────────────────────────────────
 
 async function loadTickets() {
@@ -501,7 +601,8 @@ async function loadTickets() {
             tdAss.textContent = t.assigned_to_name || "Unassigned";
 
             const tdSt = document.createElement("td");
-            tdSt.appendChild(makePill(STATUS_LABELS[t.status] || t.status, `status-${t.status}`));
+            const safeStatus = Object.prototype.hasOwnProperty.call(STATUS_LABELS, t.status) ? t.status : "pending";
+            tdSt.appendChild(makePill(STATUS_LABELS[t.status] || String(t.status || "Pending"), `status-${safeStatus}`));
 
             const tdAct = document.createElement("td");
             tdAct.className = "text-end";
@@ -547,7 +648,8 @@ function populateAdminTicketModal(detail) {
     document.getElementById("atCode").textContent = detail.ticket_code;
     const sw = document.getElementById("atStatusWrap");
     sw.innerHTML = "";
-    sw.appendChild(makePill(STATUS_LABELS[detail.status] || detail.status, `status-${detail.status}`));
+    const safeDetailStatus = Object.prototype.hasOwnProperty.call(STATUS_LABELS, detail.status) ? detail.status : "pending";
+    sw.appendChild(makePill(STATUS_LABELS[detail.status] || String(detail.status || "Pending"), `status-${safeDetailStatus}`));
 
     document.getElementById("atAsset").textContent = detail.asset;
     document.getElementById("atCategory").textContent = detail.category_name;
@@ -561,18 +663,24 @@ function populateAdminTicketModal(detail) {
     document.getElementById("atDescription").textContent = detail.description;
 
     const pWrap = document.getElementById("atPhotoWrap");
-    if (detail.photo_url) {
-        document.getElementById("atPhotoImg").src = detail.photo_url;
+    const pImg = document.getElementById("atPhotoImg");
+    const safePhotoUrl = safeMediaUrl(detail.photo_url);
+    if (safePhotoUrl) {
+        pImg.src = safePhotoUrl;
         pWrap.hidden = false;
     } else {
+        pImg.removeAttribute("src");
         pWrap.hidden = true;
     }
 
     const rWrap = document.getElementById("atResPhotoWrap");
-    if (detail.resolution_photo_url) {
-        document.getElementById("atResPhotoImg").src = detail.resolution_photo_url;
+    const rImg = document.getElementById("atResPhotoImg");
+    const safeResPhotoUrl = safeMediaUrl(detail.resolution_photo_url);
+    if (safeResPhotoUrl) {
+        rImg.src = safeResPhotoUrl;
         rWrap.hidden = false;
     } else {
+        rImg.removeAttribute("src");
         rWrap.hidden = true;
     }
 
@@ -601,10 +709,10 @@ async function loadMaintenanceAndInvites() {
     const invBody = document.getElementById("adminInvitesBody");
     try {
         const [staff, invites] = await Promise.all([
-            adminService.listMaintenance(state.session.accessToken, { search: state.maintSearch }),
+            adminService.listMaintenance(state.session.accessToken, { search: state.unifiedUserSearch }),
             adminService.listInvitations(state.session.accessToken),
         ]);
-        if (!state.maintSearch) state.maintenanceList = staff;
+        if (!state.unifiedUserSearch) state.maintenanceList = staff;
 
         maintBody.innerHTML = "";
         if (!staff.length) {
@@ -696,7 +804,8 @@ async function loadMaintenanceAndInvites() {
                 tdDept.textContent = inv.department || "—";
 
                 const tdSt = document.createElement("td");
-                tdSt.appendChild(makePill(inv.status, `status-${inv.status}`));
+                const safeInvStatus = ["pending", "accepted", "expired", "revoked"].includes(inv.status) ? inv.status : "pending";
+                tdSt.appendChild(makePill(inv.status, `status-${safeInvStatus}`));
 
                 const tdExp = document.createElement("td");
                 tdExp.className = "small text-muted";
@@ -753,13 +862,202 @@ function openEditMaintModal(person) {
     bootstrap.Modal.getOrCreateInstance(document.getElementById("editMaintModal")).show();
 }
 
-// ── 5. Users Management ─────────────────────────────────────────────────────
+// ── 4B. Supply & Budget Office Personnel & Invitations ──────────────────────
+
+const OFFICE_ROLE_LABELS = {
+    supply_office: "Supply Office",
+    budget_office: "Budget Office",
+};
+
+async function loadOfficesAndInvites() {
+    const staffBody = document.getElementById("adminOfficesBody");
+    const invBody = document.getElementById("adminOfficeInvitesBody");
+    if (!staffBody || !invBody) return;
+    const roleFilter = ["supply_office", "budget_office"].includes(state.userRoleFilter)
+        ? state.userRoleFilter
+        : null;
+    try {
+        const [staff, invites] = await Promise.all([
+            adminService.listOffices(state.session.accessToken, {
+                role: roleFilter,
+                search: state.unifiedUserSearch,
+            }),
+            adminService.listOfficeInvitations(state.session.accessToken, { role: roleFilter }),
+        ]);
+
+        staffBody.innerHTML = "";
+        if (!staff.length) {
+            renderEmptyRow(staffBody, 5, "No Supply or Budget Office staff found.");
+        } else {
+            staff.forEach((p) => {
+                const tr = document.createElement("tr");
+
+                const tdName = document.createElement("td");
+                const nDiv = document.createElement("div");
+                nDiv.className = "fw-bold";
+                nDiv.textContent = p.display_name;
+                const eDiv = document.createElement("small");
+                eDiv.className = "text-muted d-block";
+                eDiv.textContent = p.email;
+                tdName.append(nDiv, eDiv);
+
+                const tdRole = document.createElement("td");
+                tdRole.appendChild(
+                    makePill(
+                        OFFICE_ROLE_LABELS[p.role] || p.role,
+                        p.role === "supply_office" ? "status-in_progress" : "status-on_hold"
+                    )
+                );
+
+                const tdPhone = document.createElement("td");
+                tdPhone.className = "small";
+                tdPhone.textContent = p.phone_number || "Email notifications";
+
+                const tdAcct = document.createElement("td");
+                tdAcct.appendChild(
+                    makePill(
+                        p.is_active ? "Active" : "Inactive",
+                        p.is_active ? "status-active-acct" : "status-inactive-acct"
+                    )
+                );
+
+                const tdAct = document.createElement("td");
+                tdAct.className = "text-end";
+                const editBtn = document.createElement("button");
+                editBtn.type = "button";
+                editBtn.className = "btn-table-act";
+                editBtn.textContent = "Edit";
+                editBtn.addEventListener("click", () => openEditOfficeModal(p));
+                tdAct.appendChild(editBtn);
+
+                tr.append(tdName, tdRole, tdPhone, tdAcct, tdAct);
+                staffBody.appendChild(tr);
+            });
+        }
+
+        invBody.innerHTML = "";
+        if (!invites.length) {
+            renderEmptyRow(invBody, 5, "No office invitations sent yet.");
+        } else {
+            invites.forEach((inv) => {
+                const tr = document.createElement("tr");
+
+                const tdEmail = document.createElement("td");
+                tdEmail.className = "fw-semibold";
+                tdEmail.textContent = inv.email;
+
+                const tdRole = document.createElement("td");
+                tdRole.appendChild(
+                    makePill(
+                        OFFICE_ROLE_LABELS[inv.role] || inv.role,
+                        inv.role === "supply_office" ? "status-in_progress" : "status-on_hold"
+                    )
+                );
+
+                const tdSt = document.createElement("td");
+                const cls =
+                    inv.status === "accepted"
+                        ? "status-resolved"
+                        : inv.status === "pending"
+                        ? "status-pending"
+                        : "status-closed";
+                tdSt.appendChild(makePill(inv.status, cls));
+
+                const tdExp = document.createElement("td");
+                tdExp.className = "small text-muted";
+                tdExp.textContent = fmtDate(inv.expires_at);
+
+                const tdAct = document.createElement("td");
+                tdAct.className = "text-end d-flex gap-1 justify-content-end";
+                if (inv.status === "pending") {
+                    const resendBtn = document.createElement("button");
+                    resendBtn.type = "button";
+                    resendBtn.className = "btn-table-act";
+                    resendBtn.textContent = "Resend";
+                    resendBtn.addEventListener("click", async () => {
+                        try {
+                            await adminService.resendOfficeInvite(state.session.accessToken, inv.id);
+                            showToast(`Invitation resent to ${inv.email}.`, "success");
+                            await loadOfficesAndInvites();
+                        } catch (err) {
+                            showToast(err.message || "Resend failed.", "error");
+                        }
+                    });
+
+                    const revBtn = document.createElement("button");
+                    revBtn.type = "button";
+                    revBtn.className = "btn-table-act danger";
+                    revBtn.textContent = "Revoke";
+                    revBtn.addEventListener("click", async () => {
+                        try {
+                            await adminService.revokeOfficeInvite(state.session.accessToken, inv.id);
+                            showToast(`Invitation for ${inv.email} revoked.`, "info");
+                            await loadOfficesAndInvites();
+                        } catch (err) {
+                            showToast(err.message || "Revoke failed.", "error");
+                        }
+                    });
+                    tdAct.append(resendBtn, revBtn);
+                } else {
+                    const done = document.createElement("span");
+                    done.className = "text-muted small";
+                    done.textContent = "—";
+                    tdAct.appendChild(done);
+                }
+
+                tr.append(tdEmail, tdRole, tdSt, tdExp, tdAct);
+                invBody.appendChild(tr);
+            });
+        }
+    } catch (err) {
+        renderEmptyRow(staffBody, 5, err.message || "Failed to load office staff.");
+    }
+}
+
+function openEditOfficeModal(person) {
+    state.editingOffice = { id: person.id, role: person.role };
+    hideFeedback("editOfficeFeedback");
+    const roleLabel = OFFICE_ROLE_LABELS[person.role] || person.role;
+    document.getElementById("editOfficeIdentity").textContent = `${person.display_name} (${roleLabel} · ${person.email})`;
+    document.getElementById("editOfficePhone").value = person.phone_number || "";
+    document.getElementById("editOfficeActive").checked = Boolean(person.is_active);
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("editOfficeModal")).show();
+}
+
+// ── 5. Unified Users Management ──────────────────────────────────────────────
+
+function syncUsersFilterUi() {
+    const f = state.userRoleFilter;
+    const showStudents = f === "all" || f === "users";
+    const showMaint = f === "all" || f === "maintenance";
+    const showOffices = f === "all" || f === "supply_office" || f === "budget_office";
+
+    const studentsPanel = document.getElementById("panelUsersStudents");
+    const maintPanel = document.getElementById("panelUsersMaintenance");
+    const officesPanel = document.getElementById("panelUsersOffices");
+    if (studentsPanel) studentsPanel.hidden = !showStudents;
+    if (maintPanel) maintPanel.hidden = !showMaint;
+    if (officesPanel) officesPanel.hidden = !showOffices;
+
+    const btnInvite = document.getElementById("btnOpenInviteModal");
+    if (btnInvite) btnInvite.hidden = f === "users";
+}
+
+async function loadUnifiedUsers() {
+    syncUsersFilterUi();
+    const f = state.userRoleFilter;
+    const tasks = [];
+    if (f === "all" || f === "users") tasks.push(loadUsers());
+    if (f === "all" || f === "maintenance") tasks.push(loadMaintenanceAndInvites());
+    if (f === "all" || f === "supply_office" || f === "budget_office") tasks.push(loadOfficesAndInvites());
+    await Promise.all(tasks);
+}
 
 async function loadUsers() {
     const tbody = document.getElementById("adminUsersBody");
     try {
         const users = await adminService.listUsers(state.session.accessToken, {
-            search: state.userSearch,
+            search: state.unifiedUserSearch,
         });
         tbody.innerHTML = "";
         if (!users.length) {
@@ -871,7 +1169,8 @@ async function loadLogs() {
                 tdProv.textContent = l.provider;
 
                 const tdSt = document.createElement("td");
-                tdSt.appendChild(makePill(l.status, `status-${l.status}`));
+                const safeLogStatus = ["sent", "failed", "mocked"].includes(l.status) ? l.status : "failed";
+                tdSt.appendChild(makePill(l.status, `status-${safeLogStatus}`));
 
                 const tdAct = document.createElement("td");
                 tdAct.className = "text-end";
@@ -985,24 +1284,41 @@ function initHandlers() {
         ticketSearchT = setTimeout(loadTickets, 280);
     });
 
-    let maintSearchT = null;
-    document.getElementById("adminMaintSearch")?.addEventListener("input", (e) => {
-        clearTimeout(maintSearchT);
-        state.maintSearch = e.target.value;
-        maintSearchT = setTimeout(loadMaintenanceAndInvites, 280);
+    document.querySelectorAll("#userRoleFilterPills .filter-pill").forEach((pill) => {
+        pill.addEventListener("click", () => {
+            document.querySelectorAll("#userRoleFilterPills .filter-pill").forEach((p) => p.classList.remove("active"));
+            pill.classList.add("active");
+            state.userRoleFilter = pill.getAttribute("data-user-role") || "all";
+            loadUnifiedUsers();
+        });
     });
 
-    let userSearchT = null;
-    document.getElementById("adminUserSearch")?.addEventListener("input", (e) => {
-        clearTimeout(userSearchT);
-        state.userSearch = e.target.value;
-        userSearchT = setTimeout(loadUsers, 280);
+    let unifiedSearchT = null;
+    document.getElementById("adminUnifiedUserSearch")?.addEventListener("input", (e) => {
+        clearTimeout(unifiedSearchT);
+        state.unifiedUserSearch = e.target.value;
+        unifiedSearchT = setTimeout(loadUnifiedUsers, 280);
     });
 
-    // Invite maintenance modal
+    // Unified Invite Staff modal (Maintenance, Supply Office, Budget Office)
+    const syncInviteRoleFields = () => {
+        const role = document.getElementById("inviteRoleSelect")?.value || "maintenance";
+        const maintWrap = document.getElementById("inviteMaintFieldsWrap");
+        if (maintWrap) maintWrap.hidden = role !== "maintenance";
+    };
+
+    document.getElementById("inviteRoleSelect")?.addEventListener("change", syncInviteRoleFields);
+
     document.getElementById("btnOpenInviteModal")?.addEventListener("click", () => {
         hideFeedback("inviteMaintFeedback");
         document.getElementById("inviteMaintForm").reset();
+        const roleSelect = document.getElementById("inviteRoleSelect");
+        if (roleSelect) {
+            roleSelect.value = ["maintenance", "supply_office", "budget_office"].includes(state.userRoleFilter)
+                ? state.userRoleFilter
+                : "maintenance";
+        }
+        syncInviteRoleFields();
         renderCategoryCheckboxes("inviteCategoryChecks", []);
         bootstrap.Modal.getOrCreateInstance(document.getElementById("inviteMaintModal")).show();
     });
@@ -1010,33 +1326,50 @@ function initHandlers() {
     document.getElementById("inviteMaintForm")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         hideFeedback("inviteMaintFeedback");
+        const role = document.getElementById("inviteRoleSelect")?.value || "maintenance";
         const email = document.getElementById("inviteEmailInput").value.trim();
-        const department = document.getElementById("inviteDeptInput").value.trim() || null;
-        const catIds = Array.from(
-            document.querySelectorAll("#inviteCategoryChecks input:checked")
-        ).map((cb) => Number(cb.value));
 
         if (!email) {
-            showFeedback("inviteMaintFeedback", "Technician email address is required.", "error");
-            return;
-        }
-        if (!catIds.length) {
-            showFeedback("inviteMaintFeedback", "Select at least one specialization category.", "error");
+            showFeedback("inviteMaintFeedback", "Staff email address is required.", "error");
             return;
         }
 
         const btn = document.getElementById("btnSubmitInvite");
+        if (role === "maintenance") {
+            const department = document.getElementById("inviteDeptInput").value.trim() || null;
+            const catIds = Array.from(
+                document.querySelectorAll("#inviteCategoryChecks input:checked")
+            ).map((cb) => Number(cb.value));
+            if (!catIds.length) {
+                showFeedback("inviteMaintFeedback", "Select at least one specialization category.", "error");
+                return;
+            }
+            setButtonLoading(btn, true, "Send Invitation Link");
+            try {
+                await adminService.inviteMaintenance(state.session.accessToken, {
+                    email,
+                    categoryIds: catIds,
+                    department,
+                });
+                bootstrap.Modal.getOrCreateInstance(document.getElementById("inviteMaintModal")).hide();
+                showToast(`Invitation email sent to ${email}!`, "success");
+                emitLiveSync("maintenance");
+                await loadUnifiedUsers();
+            } catch (err) {
+                showFeedback("inviteMaintFeedback", err.message || "Unable to send invitation.", "error");
+            } finally {
+                setButtonLoading(btn, false, "Send Invitation Link");
+            }
+            return;
+        }
+
         setButtonLoading(btn, true, "Send Invitation Link");
         try {
-            await adminService.inviteMaintenance(state.session.accessToken, {
-                email,
-                categoryIds: catIds,
-                department,
-            });
+            await adminService.inviteOfficeStaff(state.session.accessToken, { email, role });
             bootstrap.Modal.getOrCreateInstance(document.getElementById("inviteMaintModal")).hide();
             showToast(`Invitation email sent to ${email}!`, "success");
-            emitLiveSync("maintenance");
-            await loadMaintenanceAndInvites();
+            emitLiveSync("offices");
+            await loadUnifiedUsers();
         } catch (err) {
             showFeedback("inviteMaintFeedback", err.message || "Unable to send invitation.", "error");
         } finally {
@@ -1115,6 +1448,68 @@ function initHandlers() {
         }
     });
 
+    document.getElementById("editOfficeForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!state.editingOffice) return;
+        hideFeedback("editOfficeFeedback");
+        const btn = document.getElementById("btnSaveOfficeEdit");
+        setButtonLoading(btn, true, "Save Changes");
+        try {
+            await adminService.updateOfficeStaff(
+                state.session.accessToken,
+                state.editingOffice.role,
+                state.editingOffice.id,
+                {
+                    phone_number: document.getElementById("editOfficePhone").value.trim() || null,
+                    is_active: document.getElementById("editOfficeActive").checked,
+                }
+            );
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("editOfficeModal")).hide();
+            showToast("Office staff account updated.", "success");
+            emitLiveSync("offices");
+            await loadOfficesAndInvites();
+        } catch (err) {
+            showFeedback("editOfficeFeedback", err.message || "Failed to update office staff.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Save Changes");
+        }
+    });
+
+    // Department create / edit modal
+    document.getElementById("btnOpenNewDepartmentModal")?.addEventListener("click", () => openDepartmentModal(null));
+    document.getElementById("departmentForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideFeedback("departmentFeedback");
+        const code = document.getElementById("deptCodeInput").value.trim().toUpperCase();
+        const name = document.getElementById("deptNameInput").value.trim();
+        if (code.length < 2 || name.length < 2) {
+            showFeedback("departmentFeedback", "Department code and name are required (min 2 chars).", "error");
+            return;
+        }
+        const btn = document.getElementById("btnSaveDepartment");
+        setButtonLoading(btn, true, "Save Department");
+        try {
+            if (state.editingDeptId) {
+                await adminService.updateDepartment(state.session.accessToken, state.editingDeptId, {
+                    code,
+                    name,
+                    is_active: document.getElementById("deptActiveCheck").checked,
+                });
+                showToast("Department updated.", "success");
+            } else {
+                await adminService.createDepartment(state.session.accessToken, { code, name });
+                showToast("Department added.", "success");
+            }
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("departmentModal")).hide();
+            emitLiveSync("departments");
+            await loadDepartments();
+        } catch (err) {
+            showFeedback("departmentFeedback", err.message || "Failed to save department.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Save Department");
+        }
+    });
+
     // Logs sub-tabs & filters
     document.querySelectorAll(".log-tab-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -1183,9 +1578,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     const refreshActiveView = () => {
         if (state.activeView === "viewOverview") loadAnalytics();
         else if (state.activeView === "viewTickets") loadTickets();
-        else if (state.activeView === "viewMaintenance") loadMaintenanceAndInvites();
-        else if (state.activeView === "viewUsers") loadUsers();
-        else if (state.activeView === "viewCategories") loadCategories();
+        else if (state.activeView === "viewUsers") loadUnifiedUsers();
+        else if (state.activeView === "viewCategories") {
+            loadCategories();
+            loadDepartments();
+        }
         else if (state.activeView === "viewLogs") loadLogs();
     };
     const syncLive = () => {

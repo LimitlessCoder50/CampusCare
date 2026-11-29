@@ -12,12 +12,17 @@ from app.core.exceptions import (
 )
 from app.core.security import generate_secure_token, hash_token
 from app.providers.email.base import EmailProvider
-from app.providers.email.templates import build_maintenance_invite_email
+from app.providers.email.templates import (
+    build_maintenance_invite_email,
+    build_office_invite_email,
+)
 from app.providers.storage.base import StorageProvider
 from app.repositories.admin_repo import AdminRepository
+from app.repositories.budget_repo import BudgetRepository
 from app.repositories.category_repo import CategoryRepository
 from app.repositories.log_repo import LogRepository
 from app.repositories.maintenance_repo import MaintenanceRepository
+from app.repositories.office_repo import OfficeRepository
 from app.repositories.ticket_repo import TicketRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.admin import (
@@ -27,14 +32,21 @@ from app.schemas.admin import (
     AdminKPIStats,
     AdminMaintenanceItem,
     AdminMaintenanceUpdateRequest,
+    AdminOfficePersonnelItem,
+    AdminOfficePersonnelUpdateRequest,
     AdminTicketDetail,
     AdminTicketSummary,
     AdminUserItem,
     ChartSeriesItem,
+    DepartmentCreateRequest,
+    DepartmentResponse,
+    DepartmentUpdateRequest,
     MaintenanceInvitationResponse,
     MaintenanceInviteCreateRequest,
+    OfficeInvitationResponse,
+    OfficeInviteCreateRequest,
 )
-from app.schemas.auth import ActorProfileResponse, CategoryBadge
+from app.schemas.auth import ActorProfileResponse, CategoryBadge, OfficeRole
 from app.schemas.category import CategoryResponse
 from app.schemas.common import format_display_name
 from app.schemas.ticket import TicketUpdateItem
@@ -91,6 +103,8 @@ class AdminService:
         storage: StorageProvider,
         email_provider: EmailProvider,
         audit_service: AuditService,
+        office_repo: OfficeRepository | None = None,
+        budget_repo: BudgetRepository | None = None,
     ) -> None:
         self._settings = settings
         self._tickets = ticket_repo
@@ -102,13 +116,17 @@ class AdminService:
         self._storage = storage
         self._email = email_provider
         self._audit = audit_service
+        self._offices = office_repo
+        self._budget = budget_repo
 
     # ── Shared Helpers ──────────────────────────────────────────────────────
 
     async def _email_exists_anywhere(self, email: str) -> bool:
+        office_hit = await self._offices.find_by_email_any(email) if self._offices else None
         return bool(
             await self._users.get_by_email(email)
             or await self._maintenance.get_by_email(email)
+            or office_hit
             or await self._admins.get_by_email(email)
         )
 
@@ -774,4 +792,288 @@ class AdminService:
         if not row:
             raise NotFoundError("Ticket not found.", code="TICKET_NOT_FOUND")
         return await self._build_admin_ticket_detail(row)
+
+    # ── 6. Supply Office & Budget Office Personnel Management ───────────────
+
+    @staticmethod
+    def _office_meta(role: OfficeRole) -> tuple[str, str, str]:
+        if role == "supply_office":
+            return ("Supply Office", "/supply-office/setup-password.html", "#0F4C81")
+        return ("Budget Office", "/budget-office/setup-password.html", "#92400E")
+
+    @staticmethod
+    def _to_office_invite_response(row: dict[str, Any]) -> OfficeInvitationResponse:
+        return OfficeInvitationResponse(
+            id=str(row["id"]),
+            role=row["role"],
+            email=row["email"],
+            status=row["status"],
+            expires_at=str(row["expires_at"]),
+            used_at=str(row["used_at"]) if row.get("used_at") else None,
+            created_at=str(row["created_at"]),
+        )
+
+    @staticmethod
+    def _to_office_personnel_item(role: OfficeRole, row: dict[str, Any]) -> AdminOfficePersonnelItem:
+        return AdminOfficePersonnelItem(
+            id=str(row["id"]),
+            role=role,
+            email=row["email"],
+            first_name=row["first_name"],
+            middle_name=row.get("middle_name"),
+            last_name=row["last_name"],
+            display_name=format_display_name(row["first_name"], row.get("middle_name"), row["last_name"]),
+            phone_number=row.get("phone_number"),
+            is_active=bool(row.get("is_active", True)),
+            created_at=str(row.get("created_at") or ""),
+        )
+
+    async def invite_office_personnel(
+        self,
+        admin: ActorProfileResponse,
+        payload: OfficeInviteCreateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> OfficeInvitationResponse:
+        assert self._offices is not None
+        email = str(payload.email).strip().lower()
+        if await self._email_exists_anywhere(email):
+            raise ConflictError(
+                "An account with this email address already exists.",
+                code="EMAIL_ALREADY_REGISTERED",
+            )
+
+        await self._offices.revoke_pending_invitations_for_email(email, payload.role)
+        raw_token = generate_secure_token(32)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=self._settings.invite_expiry_hours)
+        created = await self._offices.create_invitation(
+            {
+                "role": payload.role,
+                "email": email,
+                "token_hash": hash_token(raw_token),
+                "invited_by": admin.id,
+                "status": "pending",
+                "expires_at": expires_at.isoformat(),
+            }
+        )
+
+        label, setup_path, accent = self._office_meta(payload.role)
+        invite_link = f"{self._settings.frontend_base_url}{setup_path}?token={raw_token}"
+        await self._email.send(
+            build_office_invite_email(
+                to_email=email,
+                role_label=label,
+                invite_link=invite_link,
+                expiry_hours=self._settings.invite_expiry_hours,
+                accent_hex=accent,
+            )
+        )
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="OFFICE_INVITED",
+            entity_type="invitation",
+            entity_id=str(created["id"]),
+            metadata={"email": email, "role": payload.role},
+            ip_address=ip_address,
+        )
+        return self._to_office_invite_response(created)
+
+    async def list_office_invitations(self, *, role: OfficeRole | None = None) -> list[OfficeInvitationResponse]:
+        assert self._offices is not None
+        rows = await self._offices.list_invitations(role=role)
+        return [self._to_office_invite_response(r) for r in rows]
+
+    async def resend_office_invitation(
+        self,
+        admin: ActorProfileResponse,
+        invitation_id: str,
+        *,
+        ip_address: str | None = None,
+    ) -> OfficeInvitationResponse:
+        assert self._offices is not None
+        inv = await self._offices.get_invitation_by_id(invitation_id)
+        if not inv:
+            raise NotFoundError("Invitation not found.", code="INVITE_NOT_FOUND")
+        if inv.get("status") == "accepted":
+            raise ValidationError("This invitation has already been accepted.", code="INVITE_ALREADY_ACCEPTED")
+
+        role: OfficeRole = inv["role"]
+        email = str(inv["email"]).strip().lower()
+        raw_token = generate_secure_token(32)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=self._settings.invite_expiry_hours)
+        updated = await self._offices.update_invitation(
+            invitation_id,
+            {"token_hash": hash_token(raw_token), "status": "pending", "expires_at": expires_at.isoformat()},
+        )
+        if not updated:
+            raise NotFoundError("Invitation not found.", code="INVITE_NOT_FOUND")
+
+        label, setup_path, accent = self._office_meta(role)
+        invite_link = f"{self._settings.frontend_base_url}{setup_path}?token={raw_token}"
+        await self._email.send(
+            build_office_invite_email(
+                to_email=email,
+                role_label=label,
+                invite_link=invite_link,
+                expiry_hours=self._settings.invite_expiry_hours,
+                accent_hex=accent,
+            )
+        )
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="OFFICE_INVITE_RESENT",
+            entity_type="invitation",
+            entity_id=invitation_id,
+            metadata={"email": email, "role": role},
+            ip_address=ip_address,
+        )
+        return self._to_office_invite_response(updated)
+
+    async def revoke_office_invitation(
+        self,
+        admin: ActorProfileResponse,
+        invitation_id: str,
+        *,
+        ip_address: str | None = None,
+    ) -> OfficeInvitationResponse:
+        assert self._offices is not None
+        inv = await self._offices.get_invitation_by_id(invitation_id)
+        if not inv:
+            raise NotFoundError("Invitation not found.", code="INVITE_NOT_FOUND")
+        if inv.get("status") != "pending":
+            raise ValidationError("Only pending invitations can be revoked.", code="INVITE_NOT_PENDING")
+
+        updated = await self._offices.update_invitation(invitation_id, {"status": "revoked"})
+        if not updated:
+            raise NotFoundError("Invitation not found.")
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="OFFICE_INVITE_REVOKED",
+            entity_type="invitation",
+            entity_id=invitation_id,
+            metadata={"email": inv["email"], "role": inv["role"]},
+            ip_address=ip_address,
+        )
+        return self._to_office_invite_response(updated)
+
+    async def list_office_personnel(
+        self,
+        *,
+        role: OfficeRole | None = None,
+        search: str | None = None,
+    ) -> list[AdminOfficePersonnelItem]:
+        assert self._offices is not None
+        roles: tuple[OfficeRole, ...] = (role,) if role else ("supply_office", "budget_office")
+        items: list[AdminOfficePersonnelItem] = []
+        for r in roles:
+            rows = await self._offices.list_all(r)
+            items.extend(self._to_office_personnel_item(r, row) for row in rows)
+        items.sort(key=lambda i: i.created_at, reverse=True)
+        term = (search or "").strip().lower()
+        if not term:
+            return items
+        return [
+            p
+            for p in items
+            if term in p.display_name.lower() or term in p.email.lower() or term in p.role.lower()
+        ]
+
+    async def update_office_personnel(
+        self,
+        admin: ActorProfileResponse,
+        role: OfficeRole,
+        personnel_id: str,
+        payload: AdminOfficePersonnelUpdateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> AdminOfficePersonnelItem:
+        assert self._offices is not None
+        existing = await self._offices.get_by_id(role, personnel_id)
+        if not existing:
+            raise NotFoundError("Office personnel account not found.", code="PERSONNEL_NOT_FOUND")
+        updates: dict[str, Any] = {}
+        for key in ("phone_number", "is_active"):
+            if key in payload.model_fields_set:
+                updates[key] = getattr(payload, key)
+        if updates:
+            updated = await self._offices.update_personnel(role, personnel_id, updates)
+            if updated:
+                existing = updated
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="OFFICE_PERSONNEL_UPDATED",
+            entity_type=role,
+            entity_id=personnel_id,
+            metadata={"role": role, "email": existing["email"], "updated_fields": sorted(payload.model_fields_set)},
+            ip_address=ip_address,
+        )
+        return self._to_office_personnel_item(role, existing)
+
+    # ── 7. Departments CRUD ─────────────────────────────────────────────────
+
+    async def list_departments(self) -> list[DepartmentResponse]:
+        assert self._budget is not None
+        rows = await self._budget.list_departments()
+        return [DepartmentResponse(**r) for r in rows]
+
+    async def create_department(
+        self,
+        admin: ActorProfileResponse,
+        payload: DepartmentCreateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> DepartmentResponse:
+        assert self._budget is not None
+        existing = await self._budget.list_departments()
+        if any(
+            str(d["code"]).strip().upper() == payload.code or str(d["name"]).strip().lower() == payload.name.lower()
+            for d in existing
+        ):
+            raise ConflictError("A department with this code or name already exists.", code="DEPARTMENT_EXISTS")
+        created = await self._budget.create_department(code=payload.code, name=payload.name)
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="DEPARTMENT_CREATED",
+            entity_type="department",
+            entity_id=str(created["id"]),
+            metadata={"code": created["code"], "name": created["name"]},
+            ip_address=ip_address,
+        )
+        return DepartmentResponse(**created)
+
+    async def update_department(
+        self,
+        admin: ActorProfileResponse,
+        department_id: int,
+        payload: DepartmentUpdateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> DepartmentResponse:
+        assert self._budget is not None
+        existing = await self._budget.get_department_by_id(department_id)
+        if not existing:
+            raise NotFoundError("Department not found.", code="DEPARTMENT_NOT_FOUND")
+        updates: dict[str, Any] = {}
+        for key in ("code", "name", "is_active"):
+            if key in payload.model_fields_set and getattr(payload, key) is not None:
+                updates[key] = getattr(payload, key)
+        if updates:
+            updated = await self._budget.update_department(department_id, updates)
+            if updated:
+                existing = updated
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="DEPARTMENT_UPDATED",
+            entity_type="department",
+            entity_id=str(department_id),
+            metadata=updates,
+            ip_address=ip_address,
+        )
+        return DepartmentResponse(**existing)
 

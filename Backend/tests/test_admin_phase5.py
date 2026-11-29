@@ -87,7 +87,7 @@ class Phase5FakeSupabaseGateway:
         order: str | None = None,
         limit: int | None = None,
     ) -> list[dict]:
-        rows = [dict(r) for r in self.tables[table] if self._matches(r, filters)]
+        rows = [dict(r) for r in self.tables.get(table, []) if self._matches(r, filters)]
         if table == "maintenance_specialties" and "categories(" in columns:
             cat_map = {c["id"]: c for c in self.tables["categories"]}
             for r in rows:
@@ -130,7 +130,7 @@ class Phase5FakeSupabaseGateway:
         else:
             row.setdefault("id", str(uuid.uuid4()))
             row.setdefault("created_at", now_iso)
-        self.tables[table].append(row)
+        self.tables.setdefault(table, []).append(row)
         return dict(row)
 
     async def insert_many(self, table: str, payloads: list[dict]) -> list[dict]:
@@ -139,7 +139,7 @@ class Phase5FakeSupabaseGateway:
     async def update(self, table: str, *, filters: dict[str, str], payload: dict) -> list[dict]:
         updated = []
         now_iso = datetime.now(timezone.utc).isoformat()
-        for r in self.tables[table]:
+        for r in self.tables.get(table, []):
             if self._matches(r, filters):
                 r.update(payload)
                 if table in ("tickets", "maintenance_personnel", "users"):
@@ -148,7 +148,7 @@ class Phase5FakeSupabaseGateway:
         return updated
 
     async def delete(self, table: str, *, filters: dict[str, str]) -> None:
-        self.tables[table] = [r for r in self.tables[table] if not self._matches(r, filters)]
+        self.tables[table] = [r for r in self.tables.get(table, []) if not self._matches(r, filters)]
 
     async def get_user_from_token(self, access_token: str) -> dict:
         uid = self.tokens.get(access_token)

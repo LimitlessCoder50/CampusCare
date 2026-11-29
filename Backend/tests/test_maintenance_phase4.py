@@ -95,7 +95,7 @@ class Phase4FakeSupabaseGateway:
         order: str | None = None,
         limit: int | None = None,
     ) -> list[dict]:
-        rows = [dict(r) for r in self.tables[table] if self._matches(r, filters)]
+        rows = [dict(r) for r in self.tables.get(table, []) if self._matches(r, filters)]
         if table == "maintenance_specialties" and "categories(" in columns:
             cat_map = {c["id"]: c for c in self.tables["categories"]}
             for r in rows:
@@ -142,13 +142,13 @@ class Phase4FakeSupabaseGateway:
         else:
             row.setdefault("id", str(uuid.uuid4()))
             row.setdefault("created_at", now_iso)
-        self.tables[table].append(row)
+        self.tables.setdefault(table, []).append(row)
         return dict(row)
 
     async def update(self, table: str, *, filters: dict[str, str], payload: dict) -> list[dict]:
         updated = []
         now_iso = datetime.now(timezone.utc).isoformat()
-        for r in self.tables[table]:
+        for r in self.tables.get(table, []):
             if self._matches(r, filters):
                 r.update(payload)
                 if table in ("tickets", "maintenance_personnel"):
@@ -551,14 +551,25 @@ def test_availability_toggle_affects_broadcast_routing_and_profile_edit_keeps_sp
     )
     assert bad_phone.status_code == 422
 
-    # Valid PH phone normalized, department updated, Admin-assigned specialty untouched even if tampered
-    upd = client.patch(
+    # Unexpected field tampering (category_ids) is strictly rejected (422)
+    tampered = client.patch(
         "/api/v1/maintenance/profile",
         headers={"Authorization": f"Bearer {tech_tok}"},
         json={
             "phone_number": "0917 555 1234",
             "department": "EVSU Electrical Unit",
             "category_ids": [2, 3],
+        },
+    )
+    assert tampered.status_code == 422
+
+    # Valid PH phone normalized, department updated, Admin-assigned specialty untouched
+    upd = client.patch(
+        "/api/v1/maintenance/profile",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+        json={
+            "phone_number": "0917 555 1234",
+            "department": "EVSU Electrical Unit",
         },
     )
     assert upd.status_code == 200

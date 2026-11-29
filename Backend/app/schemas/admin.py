@@ -1,12 +1,15 @@
 """Administrator portal schemas: analytics, invites, accounts & categories."""
 
-from typing import Literal
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from typing import Annotated
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from app.core.exceptions import ValidationError
-from app.core.security import normalize_ph_phone
-from app.schemas.auth import CategoryBadge
-from app.schemas.ticket import TicketSummaryResponse, TicketUpdateItem, _clean_opt
+from app.schemas.auth import CategoryBadge, OfficeRole
+from app.schemas.common import (
+    clean_optional_text,
+    clean_required_text,
+    validate_optional_ph_phone,
+)
+from app.schemas.ticket import TicketSummaryResponse, TicketUpdateItem
 
 
 class ChartSeriesItem(BaseModel):
@@ -41,14 +44,16 @@ class AdminAnalyticsResponse(BaseModel):
 
 
 class MaintenanceInviteCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     email: EmailStr
-    category_ids: list[int] = Field(min_length=1)
+    category_ids: list[Annotated[int, Field(ge=1)]] = Field(min_length=1)
     department: str | None = Field(default=None, max_length=120)
 
     @field_validator("department")
     @classmethod
     def _strip_dept(cls, value: str | None) -> str | None:
-        return _clean_opt(value)
+        return clean_optional_text(value)
 
 
 class MaintenanceInvitationResponse(BaseModel):
@@ -78,7 +83,9 @@ class AdminMaintenanceItem(BaseModel):
 
 
 class AdminMaintenanceUpdateRequest(BaseModel):
-    category_ids: list[int] | None = Field(default=None, min_length=1)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    category_ids: list[Annotated[int, Field(ge=1)]] | None = Field(default=None, min_length=1)
     department: str | None = Field(default=None, max_length=120)
     phone_number: str | None = Field(default=None, max_length=25)
     is_active: bool | None = None
@@ -87,18 +94,12 @@ class AdminMaintenanceUpdateRequest(BaseModel):
     @field_validator("phone_number")
     @classmethod
     def _validate_phone(cls, value: str | None) -> str | None:
-        cleaned = _clean_opt(value)
-        if cleaned is None:
-            return None
-        try:
-            return normalize_ph_phone(cleaned)
-        except ValidationError as exc:
-            raise ValueError(exc.message) from exc
+        return validate_optional_ph_phone(value)
 
     @field_validator("department")
     @classmethod
     def _strip_dept(cls, value: str | None) -> str | None:
-        return _clean_opt(value)
+        return clean_optional_text(value)
 
 
 class AdminUserItem(BaseModel):
@@ -115,28 +116,31 @@ class AdminUserItem(BaseModel):
 
 
 class AdminToggleActiveRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     is_active: bool
 
 
 class AdminCategoryCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     name: str = Field(min_length=2, max_length=80)
     description: str | None = Field(default=None, max_length=300)
 
     @field_validator("name")
     @classmethod
     def _strip_name(cls, value: str) -> str:
-        cleaned = value.strip()
-        if len(cleaned) < 2:
-            raise ValueError("Category name must be at least 2 characters.")
-        return cleaned
+        return clean_required_text(value, min_length=2, label="Category name")
 
     @field_validator("description")
     @classmethod
     def _strip_desc(cls, value: str | None) -> str | None:
-        return _clean_opt(value)
+        return clean_optional_text(value)
 
 
 class AdminCategoryUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     name: str | None = Field(default=None, min_length=2, max_length=80)
     description: str | None = Field(default=None, max_length=300)
     is_active: bool | None = None
@@ -146,15 +150,12 @@ class AdminCategoryUpdateRequest(BaseModel):
     def _strip_opt_name(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        cleaned = value.strip()
-        if len(cleaned) < 2:
-            raise ValueError("Category name must be at least 2 characters.")
-        return cleaned
+        return clean_required_text(value, min_length=2, label="Category name")
 
     @field_validator("description")
     @classmethod
     def _strip_opt_desc(cls, value: str | None) -> str | None:
-        return _clean_opt(value)
+        return clean_optional_text(value)
 
 
 class AdminTicketSummary(TicketSummaryResponse):
@@ -166,3 +167,91 @@ class AdminTicketSummary(TicketSummaryResponse):
 class AdminTicketDetail(AdminTicketSummary):
     updates: list[TicketUpdateItem] = Field(default_factory=list)
 
+
+class OfficeInviteCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    email: EmailStr
+    role: OfficeRole
+
+
+class OfficeInvitationResponse(BaseModel):
+    id: str
+    role: OfficeRole
+    email: str
+    status: str
+    expires_at: str
+    used_at: str | None = None
+    created_at: str
+
+
+class AdminOfficePersonnelItem(BaseModel):
+    id: str
+    role: OfficeRole
+    email: str
+    first_name: str
+    middle_name: str | None = None
+    last_name: str
+    display_name: str
+    phone_number: str | None = None
+    is_active: bool = True
+    created_at: str
+
+
+class AdminOfficePersonnelUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    phone_number: str | None = Field(default=None, max_length=25)
+    is_active: bool | None = None
+
+    @field_validator("phone_number")
+    @classmethod
+    def _validate_office_phone(cls, value: str | None) -> str | None:
+        return validate_optional_ph_phone(value)
+
+
+class DepartmentCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    code: str = Field(min_length=2, max_length=20)
+    name: str = Field(min_length=2, max_length=120)
+
+    @field_validator("code")
+    @classmethod
+    def _clean_code(cls, value: str) -> str:
+        return clean_required_text(value, min_length=2, label="Department code").upper()
+
+    @field_validator("name")
+    @classmethod
+    def _clean_dept_name(cls, value: str) -> str:
+        return clean_required_text(value, min_length=2, label="Department name")
+
+
+class DepartmentUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    code: str | None = Field(default=None, min_length=2, max_length=20)
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    is_active: bool | None = None
+
+    @field_validator("code")
+    @classmethod
+    def _clean_opt_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return clean_required_text(value, min_length=2, label="Department code").upper()
+
+    @field_validator("name")
+    @classmethod
+    def _clean_opt_dept_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return clean_required_text(value, min_length=2, label="Department name")
+
+
+class DepartmentResponse(BaseModel):
+    id: int
+    code: str
+    name: str
+    is_active: bool = True
+    created_at: str | None = None

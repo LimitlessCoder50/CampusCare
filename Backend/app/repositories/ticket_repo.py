@@ -23,6 +23,12 @@ class TicketRepository:
     async def get_by_id(self, ticket_id: str) -> dict[str, Any] | None:
         return await self._db.select_one("tickets", filters={"id": f"eq.{ticket_id}"})
 
+    async def list_by_ids(self, ticket_ids: list[str]) -> list[dict[str, Any]]:
+        unique = [tid for tid in dict.fromkeys(ticket_ids) if tid]
+        if not unique:
+            return []
+        return await self._db.select("tickets", filters={"id": f"in.({','.join(unique)})"})
+
     async def list_all(
         self,
         *,

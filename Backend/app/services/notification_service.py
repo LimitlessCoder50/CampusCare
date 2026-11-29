@@ -4,7 +4,8 @@ import logging
 from typing import Any
 
 from app.core.config import Settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import NotFoundError, ValidationError
+from app.core.security import normalize_ph_phone
 from app.providers.email.base import EmailProvider
 from app.providers.email.templates import build_ticket_alert_email
 from app.providers.sms.base import SMSProvider, SMSResult
@@ -122,9 +123,9 @@ class NotificationService:
     ) -> dict[str, Any]:
         """Attempt SMS when phone is present; automatically fail over to Gmail on failure or missing phone."""
         tech_id = str(technician["id"])
-        phone = (technician.get("phone_number") or "").strip()
+        raw_phone = (technician.get("phone_number") or "").strip()
 
-        if not phone:
+        if not raw_phone:
             return await self._send_email_fallback(
                 ticket=ticket,
                 category_name=category_name,
@@ -134,8 +135,20 @@ class NotificationService:
             )
 
         sms_body = self.format_sms_message(ticket, category_name, is_reopened=is_reopened)
+        phone = raw_phone
         try:
+            normalized_phone = normalize_ph_phone(raw_phone)
+            if not normalized_phone:
+                raise ValidationError("Recipient mobile number is invalid.")
+            phone = normalized_phone
             sms_res = await self._sms.send_sms(phone, sms_body)
+        except ValidationError as exc:
+            sms_res = SMSResult(
+                success=False,
+                provider=self._sms.name,
+                status="failed",
+                error_message=exc.message,
+            )
         except Exception as exc:  # defensive: treat uncaught adapter error as failed SMS
             sms_res = SMSResult(
                 success=False,

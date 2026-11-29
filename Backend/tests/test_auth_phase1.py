@@ -101,7 +101,7 @@ class FakeSupabaseGateway:
         order: str | None = None,
         limit: int | None = None,
     ) -> list[dict]:
-        rows = [dict(r) for r in self.tables[table] if self._matches(r, filters)]
+        rows = [dict(r) for r in self.tables.get(table, []) if self._matches(r, filters)]
         if table == "maintenance_specialties" and "categories(" in columns:
             cat_map = {c["id"]: c for c in self.tables["categories"]}
             for r in rows:
@@ -133,7 +133,7 @@ class FakeSupabaseGateway:
             for existing in self.tables[table]:
                 if existing["email"].lower() == row["email"].lower():
                     raise ConflictError("Duplicate email in table.")
-        self.tables[table].append(row)
+        self.tables.setdefault(table, []).append(row)
         return dict(row)
 
     async def insert_many(self, table: str, payloads: list[dict]) -> list[dict]:
@@ -141,19 +141,19 @@ class FakeSupabaseGateway:
 
     async def upsert(self, table: str, payload: dict, *, on_conflict: str) -> dict:
         key_val = payload[on_conflict]
-        self.tables[table] = [r for r in self.tables[table] if r.get(on_conflict) != key_val]
+        self.tables[table] = [r for r in self.tables.get(table, []) if r.get(on_conflict) != key_val]
         return await self.insert(table, payload)
 
     async def update(self, table: str, *, filters: dict[str, str], payload: dict) -> list[dict]:
         updated = []
-        for r in self.tables[table]:
+        for r in self.tables.get(table, []):
             if self._matches(r, filters):
                 r.update(payload)
                 updated.append(dict(r))
         return updated
 
     async def delete(self, table: str, *, filters: dict[str, str]) -> None:
-        self.tables[table] = [r for r in self.tables[table] if not self._matches(r, filters)]
+        self.tables[table] = [r for r in self.tables.get(table, []) if not self._matches(r, filters)]
 
     # ── GoTrue Auth Mock ───────────────────────────────────────────────────
     async def sign_in_with_password(self, email: str, password: str) -> dict:
@@ -477,7 +477,22 @@ def test_maintenance_invite_read_only_specialty_and_optional_phone(env):
         "HVAC / Air Conditioning",
     ]
 
-    # Activate WITHOUT phone_number (optional -> Gmail fallback), and confirm extra category injection is ignored
+    # Extra category injection is strictly rejected by extra="forbid"
+    tampered = client.post(
+        "/api/v1/auth/maintenance/invitation/activate",
+        json={
+            "token": raw_invite,
+            "first_name": "Juan",
+            "middle_name": None,
+            "last_name": "Dela Cruz",
+            "phone_number": None,
+            "password": "TechPassword123",
+            "category_ids": [3],
+        },
+    )
+    assert tampered.status_code == 422
+
+    # Activate WITHOUT phone_number (optional -> Gmail fallback) using only Admin-assigned specialties
     act = client.post(
         "/api/v1/auth/maintenance/invitation/activate",
         json={
@@ -487,7 +502,6 @@ def test_maintenance_invite_read_only_specialty_and_optional_phone(env):
             "last_name": "Dela Cruz",
             "phone_number": None,
             "password": "TechPassword123",
-            "category_ids": [3],  # should be ignored by schema/service
         },
     )
     assert act.status_code == 200

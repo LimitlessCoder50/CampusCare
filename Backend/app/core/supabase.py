@@ -12,6 +12,7 @@ from app.core.exceptions import (
     AuthenticationError,
     ConflictError,
     ExternalServiceError,
+    ValidationError,
 )
 
 # Per-event-loop persistent HTTP connection pools & short-TTL token cache
@@ -182,6 +183,11 @@ class SupabaseGateway:
             msg = self._extract_error_message(resp)
             if "duplicate key" in msg.lower() or "23505" in msg:
                 raise ConflictError(msg)
+            if "foreign key" in msg.lower() or "23503" in msg:
+                raise ValidationError(
+                    "Referenced record does not exist or is invalid.",
+                    code="INVALID_REFERENCE",
+                )
             raise ExternalServiceError(f"Database insert failed on {table}: {msg}")
         rows = resp.json()
         return rows[0] if isinstance(rows, list) and rows else rows
@@ -244,6 +250,11 @@ class SupabaseGateway:
             msg = self._extract_error_message(resp)
             if "duplicate key" in msg.lower() or "23505" in msg:
                 raise ConflictError(msg)
+            if "foreign key" in msg.lower() or "23503" in msg:
+                raise ValidationError(
+                    "Referenced record does not exist or is invalid.",
+                    code="INVALID_REFERENCE",
+                )
             raise ExternalServiceError(f"Database update failed on {table}: {msg}")
         return resp.json()
 

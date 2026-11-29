@@ -1,25 +1,17 @@
 """Authentication, OTP registration, Google sync, invite activation, and reset schemas."""
 
 from typing import Literal
-from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 
-from app.schemas.common import format_display_name
+from app.schemas.common import (
+    clean_optional_text,
+    clean_required_text,
+    format_display_name,
+    validate_optional_ph_phone,
+)
 
-PortalRole = Literal["user", "maintenance", "admin"]
-
-
-def _strip_required(value: str) -> str:
-    cleaned = value.strip()
-    if not cleaned:
-        raise ValueError("This field cannot be blank.")
-    return cleaned
-
-
-def _strip_optional(value: str | None) -> str | None:
-    if value is None:
-        return None
-    cleaned = value.strip()
-    return cleaned or None
+PortalRole = Literal["user", "maintenance", "supply_office", "budget_office", "admin"]
+OfficeRole = Literal["supply_office", "budget_office"]
 
 
 class CategoryBadge(BaseModel):
@@ -60,34 +52,50 @@ class AuthSessionResponse(BaseModel):
 
 
 class PortalLoginRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     email: EmailStr
-    password: str = Field(min_length=1)
+    password: str = Field(min_length=1, max_length=128)
     portal_role: PortalRole
     remember_me: bool = False
 
 
 class RefreshSessionRequest(BaseModel):
-    refresh_token: str | None = None
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    refresh_token: str | None = Field(default=None, max_length=4096)
     portal_role: PortalRole | None = None
+
+    @field_validator("refresh_token")
+    @classmethod
+    def _clean_refresh_token(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
 
 
 class RegisterInitRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     first_name: str = Field(min_length=1, max_length=100)
     middle_name: str | None = Field(default=None, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
-    school_id: str = Field(min_length=1, max_length=50)
+    school_id: str = Field(min_length=2, max_length=50)
     email: EmailStr
     password: str = Field(min_length=6, max_length=128)
 
-    @field_validator("first_name", "last_name", "school_id")
+    @field_validator("first_name", "last_name")
     @classmethod
-    def _clean_req(cls, value: str) -> str:
-        return _strip_required(value)
+    def _clean_req_name(cls, value: str) -> str:
+        return clean_required_text(value, min_length=1, label="Name")
+
+    @field_validator("school_id")
+    @classmethod
+    def _clean_req_school_id(cls, value: str) -> str:
+        return clean_required_text(value, min_length=2, label="School ID")
 
     @field_validator("middle_name")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
-        return _strip_optional(value)
+        return clean_optional_text(value)
 
 
 class RegisterInitResponse(BaseModel):
@@ -98,29 +106,49 @@ class RegisterInitResponse(BaseModel):
 
 
 class RegisterVerifyOtpRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     email: EmailStr
     otp: str = Field(pattern=r"^\d{6}$")
 
 
 class RegisterResendOtpRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     email: EmailStr
 
 
 class GoogleSyncRequest(BaseModel):
-    access_token: str = Field(min_length=1)
-    refresh_token: str | None = None
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    access_token: str = Field(min_length=1, max_length=4096)
+    refresh_token: str | None = Field(default=None, max_length=4096)
+
+    @field_validator("access_token")
+    @classmethod
+    def _clean_access_token(cls, value: str) -> str:
+        return clean_required_text(value, min_length=1, label="Access token")
+
+    @field_validator("refresh_token")
+    @classmethod
+    def _clean_refresh_token(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
 
 
 class CompleteSchoolIdRequest(BaseModel):
-    school_id: str = Field(min_length=1, max_length=50)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    school_id: str = Field(min_length=2, max_length=50)
 
     @field_validator("school_id")
     @classmethod
     def _clean_school_id(cls, value: str) -> str:
-        return _strip_required(value)
+        return clean_required_text(value, min_length=2, label="School ID")
 
 
 class UserNameUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     first_name: str = Field(min_length=1, max_length=100)
     middle_name: str | None = Field(default=None, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
@@ -128,15 +156,17 @@ class UserNameUpdateRequest(BaseModel):
     @field_validator("first_name", "last_name")
     @classmethod
     def _clean_req_name(cls, value: str) -> str:
-        return _strip_required(value)
+        return clean_required_text(value, min_length=1, label="Name")
 
     @field_validator("middle_name")
     @classmethod
     def _clean_opt_name(cls, value: str | None) -> str | None:
-        return _strip_optional(value)
+        return clean_optional_text(value)
 
 
 class ForgotPasswordRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     email: EmailStr
     portal_role: PortalRole
 
@@ -149,7 +179,16 @@ class ResetPasswordVerifyResponse(BaseModel):
 
 
 class ResetPasswordConfirmRequest(BaseModel):
-    token: str = Field(min_length=10)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    token: str = Field(min_length=10, max_length=512)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
 
 
@@ -167,7 +206,9 @@ class MaintenanceInviteVerifyResponse(BaseModel):
 
 
 class MaintenanceActivateRequest(BaseModel):
-    token: str = Field(min_length=10)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    token: str = Field(min_length=10, max_length=512)
     first_name: str = Field(min_length=1, max_length=100)
     middle_name: str | None = Field(default=None, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
@@ -178,10 +219,46 @@ class MaintenanceActivateRequest(BaseModel):
     @field_validator("first_name", "last_name")
     @classmethod
     def _clean_req(cls, value: str) -> str:
-        return _strip_required(value)
+        return clean_required_text(value, min_length=1, label="Name")
 
-    @field_validator("middle_name", "phone_number", "department")
+    @field_validator("phone_number")
+    @classmethod
+    def _validate_phone(cls, value: str | None) -> str | None:
+        return validate_optional_ph_phone(value)
+
+    @field_validator("middle_name", "department")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
-        return _strip_optional(value)
+        return clean_optional_text(value)
 
+
+class OfficeInviteVerifyResponse(BaseModel):
+    valid: bool
+    role: OfficeRole
+    email: str
+
+
+class OfficeActivateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    token: str = Field(min_length=10, max_length=512)
+    first_name: str = Field(min_length=1, max_length=100)
+    middle_name: str | None = Field(default=None, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+    phone_number: str | None = Field(default=None, max_length=30)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("first_name", "last_name")
+    @classmethod
+    def _clean_office_req(cls, value: str) -> str:
+        return clean_required_text(value, min_length=1, label="Name")
+
+    @field_validator("phone_number")
+    @classmethod
+    def _validate_office_phone(cls, value: str | None) -> str | None:
+        return validate_optional_ph_phone(value)
+
+    @field_validator("middle_name")
+    @classmethod
+    def _clean_office_opt(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)

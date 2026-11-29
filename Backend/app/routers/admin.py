@@ -15,14 +15,21 @@ from app.schemas.admin import (
     AdminCategoryUpdateRequest,
     AdminMaintenanceItem,
     AdminMaintenanceUpdateRequest,
+    AdminOfficePersonnelItem,
+    AdminOfficePersonnelUpdateRequest,
     AdminTicketDetail,
     AdminTicketSummary,
     AdminToggleActiveRequest,
     AdminUserItem,
+    DepartmentCreateRequest,
+    DepartmentResponse,
+    DepartmentUpdateRequest,
     MaintenanceInvitationResponse,
     MaintenanceInviteCreateRequest,
+    OfficeInvitationResponse,
+    OfficeInviteCreateRequest,
 )
-from app.schemas.auth import ActorProfileResponse
+from app.schemas.auth import ActorProfileResponse, OfficeRole
 from app.schemas.category import CategoryResponse
 from app.schemas.ticket import TicketStatus
 from app.services.admin_service import AdminService
@@ -224,4 +231,105 @@ async def update_category(
         payload,
         ip_address=_client_ip(request),
     )
+
+
+# ── Supply Office & Budget Office Invites, Personnel & Departments ──────────
+
+
+@router.post("/offices/invite", response_model=OfficeInvitationResponse, status_code=201)
+async def invite_office_personnel(
+    payload: OfficeInviteCreateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> OfficeInvitationResponse:
+    return await admin_service.invite_office_personnel(admin, payload, ip_address=_client_ip(request))
+
+
+@router.get("/offices/invitations", response_model=list[OfficeInvitationResponse])
+async def list_office_invitations(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+    role: OfficeRole | None = None,
+) -> list[OfficeInvitationResponse]:
+    return await admin_service.list_office_invitations(role=role)
+
+
+@router.post("/offices/invitations/{invitation_id}/resend", response_model=OfficeInvitationResponse)
+async def resend_office_invitation(
+    invitation_id: str,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> OfficeInvitationResponse:
+    return await admin_service.resend_office_invitation(admin, invitation_id, ip_address=_client_ip(request))
+
+
+@router.post("/offices/invitations/{invitation_id}/revoke", response_model=OfficeInvitationResponse)
+async def revoke_office_invitation(
+    invitation_id: str,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> OfficeInvitationResponse:
+    return await admin_service.revoke_office_invitation(admin, invitation_id, ip_address=_client_ip(request))
+
+
+@router.get("/offices/personnel", response_model=list[AdminOfficePersonnelItem])
+async def list_office_personnel(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+    role: OfficeRole | None = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
+) -> list[AdminOfficePersonnelItem]:
+    return await admin_service.list_office_personnel(role=role, search=search)
+
+
+@router.patch("/offices/personnel/{role}/{personnel_id}", response_model=AdminOfficePersonnelItem)
+async def update_office_personnel(
+    role: OfficeRole,
+    personnel_id: str,
+    payload: AdminOfficePersonnelUpdateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> AdminOfficePersonnelItem:
+    result = await admin_service.update_office_personnel(
+        admin,
+        role,
+        personnel_id,
+        payload,
+        ip_address=_client_ip(request),
+    )
+    invalidate_actor_cache(personnel_id)
+    return result
+
+
+@router.get("/departments", response_model=list[DepartmentResponse])
+async def list_departments(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> list[DepartmentResponse]:
+    return await admin_service.list_departments()
+
+
+@router.post("/departments", response_model=DepartmentResponse, status_code=201)
+async def create_department(
+    payload: DepartmentCreateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> DepartmentResponse:
+    return await admin_service.create_department(admin, payload, ip_address=_client_ip(request))
+
+
+@router.patch("/departments/{department_id}", response_model=DepartmentResponse)
+async def update_department(
+    department_id: int,
+    payload: DepartmentUpdateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> DepartmentResponse:
+    return await admin_service.update_department(admin, department_id, payload, ip_address=_client_ip(request))
 

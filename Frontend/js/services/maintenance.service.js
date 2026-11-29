@@ -51,5 +51,17 @@ export const maintenanceService = {
             },
         });
     },
+
+    async getSupplyCatalog(token) {
+        return apiRequest("/maintenance/supply-catalog", { token });
+    },
+
+    async createPartsRequest(token, ticketId, payload) {
+        return apiRequest(`/maintenance/tickets/${ticketId}/parts-requests`, {
+            method: "POST",
+            token,
+            body: payload,
+        });
+    },
 };
 

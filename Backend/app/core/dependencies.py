@@ -16,9 +16,12 @@ from app.providers.sms.factory import build_sms_provider
 from app.providers.storage.base import StorageProvider
 from app.providers.storage.factory import build_storage_provider
 from app.repositories.admin_repo import AdminRepository
+from app.repositories.budget_repo import BudgetRepository
 from app.repositories.category_repo import CategoryRepository
 from app.repositories.log_repo import LogRepository
 from app.repositories.maintenance_repo import MaintenanceRepository
+from app.repositories.office_repo import OfficeRepository
+from app.repositories.supply_repo import SupplyRepository
 from app.repositories.ticket_repo import TicketRepository
 from app.repositories.token_repo import TokenRepository
 from app.repositories.user_repo import UserRepository
@@ -26,9 +29,11 @@ from app.schemas.auth import ActorProfileResponse, PortalRole
 from app.services.admin_service import AdminService
 from app.services.audit_service import AuditService
 from app.services.auth_service import AuthService
+from app.services.budget_service import BudgetService
 from app.services.maintenance_service import MaintenanceService
 from app.services.notification_service import NotificationService
 from app.services.routing_service import RoutingService
+from app.services.supply_service import SupplyService
 from app.services.ticket_service import TicketService
 
 
@@ -87,6 +92,18 @@ def get_log_repo(db: Annotated[SupabaseGateway, Depends(get_supabase_gateway)]) 
 
 def get_ticket_repo(db: Annotated[SupabaseGateway, Depends(get_supabase_gateway)]) -> TicketRepository:
     return TicketRepository(db)
+
+
+def get_office_repo(db: Annotated[SupabaseGateway, Depends(get_supabase_gateway)]) -> OfficeRepository:
+    return OfficeRepository(db)
+
+
+def get_supply_repo(db: Annotated[SupabaseGateway, Depends(get_supabase_gateway)]) -> SupplyRepository:
+    return SupplyRepository(db)
+
+
+def get_budget_repo(db: Annotated[SupabaseGateway, Depends(get_supabase_gateway)]) -> BudgetRepository:
+    return BudgetRepository(db)
 
 
 def get_audit_service(log_repo: Annotated[LogRepository, Depends(get_log_repo)]) -> AuditService:
@@ -157,6 +174,8 @@ def get_maintenance_service(
     category_repo: Annotated[CategoryRepository, Depends(get_category_repo)],
     storage: Annotated[StorageProvider, Depends(get_storage_provider)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    supply_repo: Annotated[SupplyRepository, Depends(get_supply_repo)],
+    budget_repo: Annotated[BudgetRepository, Depends(get_budget_repo)],
 ) -> MaintenanceService:
     return MaintenanceService(
         settings=settings,
@@ -165,6 +184,58 @@ def get_maintenance_service(
         user_repo=user_repo,
         category_repo=category_repo,
         storage=storage,
+        audit_service=audit_service,
+        supply_repo=supply_repo,
+        budget_repo=budget_repo,
+    )
+
+
+def get_supply_service(
+    settings: Annotated[Settings, Depends(get_settings)],
+    supply_repo: Annotated[SupplyRepository, Depends(get_supply_repo)],
+    budget_repo: Annotated[BudgetRepository, Depends(get_budget_repo)],
+    ticket_repo: Annotated[TicketRepository, Depends(get_ticket_repo)],
+    maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
+    category_repo: Annotated[CategoryRepository, Depends(get_category_repo)],
+    email_provider: Annotated[EmailProvider, Depends(get_email_provider)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repo)],
+    storage: Annotated[StorageProvider, Depends(get_storage_provider)],
+) -> SupplyService:
+    return SupplyService(
+        settings=settings,
+        supply_repo=supply_repo,
+        budget_repo=budget_repo,
+        ticket_repo=ticket_repo,
+        maintenance_repo=maintenance_repo,
+        office_repo=office_repo,
+        category_repo=category_repo,
+        email_provider=email_provider,
+        audit_service=audit_service,
+        user_repo=user_repo,
+        storage=storage,
+    )
+
+
+def get_budget_service(
+    settings: Annotated[Settings, Depends(get_settings)],
+    budget_repo: Annotated[BudgetRepository, Depends(get_budget_repo)],
+    supply_repo: Annotated[SupplyRepository, Depends(get_supply_repo)],
+    ticket_repo: Annotated[TicketRepository, Depends(get_ticket_repo)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
+    maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
+    email_provider: Annotated[EmailProvider, Depends(get_email_provider)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+) -> BudgetService:
+    return BudgetService(
+        settings=settings,
+        budget_repo=budget_repo,
+        supply_repo=supply_repo,
+        ticket_repo=ticket_repo,
+        office_repo=office_repo,
+        maintenance_repo=maintenance_repo,
+        email_provider=email_provider,
         audit_service=audit_service,
     )
 
@@ -180,6 +251,8 @@ def get_admin_service(
     storage: Annotated[StorageProvider, Depends(get_storage_provider)],
     email_provider: Annotated[EmailProvider, Depends(get_email_provider)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
+    budget_repo: Annotated[BudgetRepository, Depends(get_budget_repo)],
 ) -> AdminService:
     return AdminService(
         settings=settings,
@@ -192,6 +265,8 @@ def get_admin_service(
         storage=storage,
         email_provider=email_provider,
         audit_service=audit_service,
+        office_repo=office_repo,
+        budget_repo=budget_repo,
     )
 
 
@@ -205,6 +280,7 @@ def get_auth_service(
     category_repo: Annotated[CategoryRepository, Depends(get_category_repo)],
     token_repo: Annotated[TokenRepository, Depends(get_token_repo)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
 ) -> AuthService:
     return AuthService(
         settings=settings,
@@ -216,6 +292,7 @@ def get_auth_service(
         category_repo=category_repo,
         token_repo=token_repo,
         audit_service=audit_service,
+        office_repo=office_repo,
     )
 
 
@@ -244,6 +321,7 @@ async def _resolve_actor(
     user_repo: UserRepository,
     maintenance_repo: MaintenanceRepository,
     admin_repo: AdminRepository,
+    office_repo: OfficeRepository,
 ) -> ActorProfileResponse:
     use_cache = type(db) is SupabaseGateway
     cache_key: tuple[str, str | None, str] | None = None
@@ -264,6 +342,10 @@ async def _resolve_actor(
         candidates.append(("user", await user_repo.get_by_id(user_id)))
     if expected_role is None or expected_role == "maintenance":
         candidates.append(("maintenance", await maintenance_repo.get_by_id(user_id)))
+    if expected_role is None or expected_role == "supply_office":
+        candidates.append(("supply_office", await office_repo.get_by_id("supply_office", user_id)))
+    if expected_role is None or expected_role == "budget_office":
+        candidates.append(("budget_office", await office_repo.get_by_id("budget_office", user_id)))
     if expected_role is None or expected_role == "admin":
         candidates.append(("admin", await admin_repo.get_by_id(user_id)))
 
@@ -293,6 +375,7 @@ async def get_current_any_actor(
     user_repo: Annotated[UserRepository, Depends(get_user_repo)],
     maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
     admin_repo: Annotated[AdminRepository, Depends(get_admin_repo)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
 ) -> ActorProfileResponse:
     return await _resolve_actor(
         token=token,
@@ -302,6 +385,7 @@ async def get_current_any_actor(
         user_repo=user_repo,
         maintenance_repo=maintenance_repo,
         admin_repo=admin_repo,
+        office_repo=office_repo,
     )
 
 
@@ -312,6 +396,7 @@ async def get_current_user(
     user_repo: Annotated[UserRepository, Depends(get_user_repo)],
     maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
     admin_repo: Annotated[AdminRepository, Depends(get_admin_repo)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
 ) -> ActorProfileResponse:
     return await _resolve_actor(
         token=token,
@@ -321,6 +406,7 @@ async def get_current_user(
         user_repo=user_repo,
         maintenance_repo=maintenance_repo,
         admin_repo=admin_repo,
+        office_repo=office_repo,
     )
 
 
@@ -342,6 +428,7 @@ async def get_current_maintenance(
     user_repo: Annotated[UserRepository, Depends(get_user_repo)],
     maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
     admin_repo: Annotated[AdminRepository, Depends(get_admin_repo)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
 ) -> ActorProfileResponse:
     return await _resolve_actor(
         token=token,
@@ -351,6 +438,49 @@ async def get_current_maintenance(
         user_repo=user_repo,
         maintenance_repo=maintenance_repo,
         admin_repo=admin_repo,
+        office_repo=office_repo,
+    )
+
+
+async def get_current_supply_office(
+    token: Annotated[str, Depends(extract_bearer_token)],
+    db: Annotated[SupabaseGateway, Depends(get_supabase_gateway)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repo)],
+    maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
+    admin_repo: Annotated[AdminRepository, Depends(get_admin_repo)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
+) -> ActorProfileResponse:
+    return await _resolve_actor(
+        token=token,
+        expected_role="supply_office",
+        db=db,
+        auth_service=auth_service,
+        user_repo=user_repo,
+        maintenance_repo=maintenance_repo,
+        admin_repo=admin_repo,
+        office_repo=office_repo,
+    )
+
+
+async def get_current_budget_office(
+    token: Annotated[str, Depends(extract_bearer_token)],
+    db: Annotated[SupabaseGateway, Depends(get_supabase_gateway)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repo)],
+    maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
+    admin_repo: Annotated[AdminRepository, Depends(get_admin_repo)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
+) -> ActorProfileResponse:
+    return await _resolve_actor(
+        token=token,
+        expected_role="budget_office",
+        db=db,
+        auth_service=auth_service,
+        user_repo=user_repo,
+        maintenance_repo=maintenance_repo,
+        admin_repo=admin_repo,
+        office_repo=office_repo,
     )
 
 
@@ -361,6 +491,7 @@ async def get_current_admin(
     user_repo: Annotated[UserRepository, Depends(get_user_repo)],
     maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
     admin_repo: Annotated[AdminRepository, Depends(get_admin_repo)],
+    office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
 ) -> ActorProfileResponse:
     return await _resolve_actor(
         token=token,
@@ -370,5 +501,6 @@ async def get_current_admin(
         user_repo=user_repo,
         maintenance_repo=maintenance_repo,
         admin_repo=admin_repo,
+        office_repo=office_repo,
     )
 

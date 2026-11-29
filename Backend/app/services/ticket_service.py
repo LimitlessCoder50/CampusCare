@@ -99,10 +99,15 @@ async def auto_confirm_overdue_rows(
     return updated_rows
 
 
-def _clean_required_text(value: str, label: str, max_len: int) -> str:
+def _clean_required_text(value: str, label: str, max_len: int, min_len: int = 3) -> str:
     cleaned = value.strip()
     if not cleaned:
         raise ValidationError(f"{label} is required.", code="MISSING_FIELD")
+    if len(cleaned) < min_len:
+        raise ValidationError(
+            f"{label} must be at least {min_len} characters.",
+            code="FIELD_TOO_SHORT",
+        )
     if len(cleaned) > max_len:
         raise ValidationError(
             f"{label} must not exceed {max_len} characters.",
@@ -309,14 +314,14 @@ class TicketService:
         photo_filename: str | None = None,
         ip_address: str | None = None,
     ) -> TicketDetailResponse:
-        clean_building = _clean_required_text(building, "Building", 100)
-        clean_room = _clean_required_text(room, "Room", 100)
-        clean_asset = _clean_required_text(asset, "Asset", 120)
-        clean_description = _clean_required_text(description, "Description", 2000)
+        clean_building = _clean_required_text(building, "Building", 150)
+        clean_room = _clean_required_text(room, "Room", 150)
+        clean_asset = _clean_required_text(asset, "Asset", 150)
+        clean_description = _clean_required_text(description, "Description", 1000)
 
         since_iso = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
         category, recent = await asyncio.gather(
-            self._categories.get_by_id(category_id),
+            self._categories.get_by_id(category_id, bypass_cache=True),
             self._tickets.list_recent_by_reporter_since(reporter_id, since_iso),
         )
         if not category or not category.get("is_active", True):

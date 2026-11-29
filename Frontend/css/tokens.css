@@ -21,6 +21,14 @@
     --cc-green-light: #2FA857;
     --cc-green-soft: #EEF8F1;
 
+    /* Supply Office Navy & Budget Office Amber */
+    --cc-supply: #0F4C81;
+    --cc-supply-dark: #0A3459;
+    --cc-supply-soft: #EFF6FF;
+    --cc-budget: #92400E;
+    --cc-budget-dark: #78350F;
+    --cc-budget-soft: #FFFBEB;
+
     /* Neutrals & Surfaces */
     --cc-white: #FFFFFF;
     --cc-gray-50: #F8FAFC;

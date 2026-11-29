@@ -16,11 +16,14 @@ from app.core.supabase import SupabaseGateway
 from app.schemas.auth import (
     ActorProfileResponse,
     AuthSessionResponse,
+    ChangePasswordRequest,
     CompleteSchoolIdRequest,
     ForgotPasswordRequest,
     GoogleSyncRequest,
     MaintenanceActivateRequest,
     MaintenanceInviteVerifyResponse,
+    OfficeActivateRequest,
+    OfficeInviteVerifyResponse,
     PortalLoginRequest,
     PortalRole,
     RefreshSessionRequest,
@@ -47,7 +50,7 @@ def _client_ip(request: Request) -> str | None:
 
 
 COOKIE_PATH = "/api/v1/auth"
-PORTAL_ROLES: tuple[PortalRole, ...] = ("user", "maintenance", "admin")
+PORTAL_ROLES: tuple[PortalRole, ...] = ("user", "maintenance", "supply_office", "budget_office", "admin")
 
 
 def _refresh_cookie_name(role: PortalRole) -> str:
@@ -307,6 +310,20 @@ async def profile_request_password_reset(
     )
 
 
+@router.post("/profile/change-password", response_model=MessageResponse)
+async def profile_change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    actor: Annotated[ActorProfileResponse, Depends(get_current_any_actor)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+) -> MessageResponse:
+    return await auth_service.change_password(
+        actor=actor,
+        payload=payload,
+        ip_address=_client_ip(request),
+    )
+
+
 @router.get("/reset-password/verify", response_model=ResetPasswordVerifyResponse)
 async def verify_reset_token(
     token: Annotated[str, Query(min_length=10)],
@@ -342,4 +359,24 @@ async def activate_maintenance_invitation(
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> ActorProfileResponse:
     return await auth_service.activate_maintenance_invite(payload, ip_address=_client_ip(request))
+
+
+# ── Supply Office & Budget Office Email Invitation Activation ───────────────
+
+
+@router.get("/office/invitation/verify", response_model=OfficeInviteVerifyResponse)
+async def verify_office_invitation(
+    token: Annotated[str, Query(min_length=10)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+) -> OfficeInviteVerifyResponse:
+    return await auth_service.verify_office_invite(token)
+
+
+@router.post("/office/invitation/activate", response_model=ActorProfileResponse)
+async def activate_office_invitation(
+    payload: OfficeActivateRequest,
+    request: Request,
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+) -> ActorProfileResponse:
+    return await auth_service.activate_office_invite(payload, ip_address=_client_ip(request))
 

@@ -16,10 +16,11 @@ import {
     getInitials,
     hideFeedback,
     onLiveSync,
+    safeMediaUrl,
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261121d";
+} from "../core/ui.js?v=20261125a";
 import { authService } from "../services/auth.service.js";
 import { maintenanceService } from "../services/maintenance.service.js";
 
@@ -61,6 +62,7 @@ const state = {
     activeTicket: null,
     selectedProofFile: null,
     proofPreviewUrl: null,
+    supplyCatalog: null,
 };
 
 function formatDateTime(iso) {
@@ -76,10 +78,11 @@ function formatDateTime(iso) {
 }
 
 function makeStatusBadge(status, isReopened = false) {
+    const safeStatus = Object.prototype.hasOwnProperty.call(STATUS_LABELS, status) ? status : "pending";
     const span = document.createElement("span");
-    const showReopenedStatus = Boolean(isReopened) && status === "pending";
-    span.className = `status-pill status-${showReopenedStatus ? "reopened" : status}`;
-    span.textContent = showReopenedStatus ? "Reopened" : (STATUS_LABELS[status] || status);
+    const showReopenedStatus = Boolean(isReopened) && safeStatus === "pending";
+    span.className = `status-pill status-${showReopenedStatus ? "reopened" : safeStatus}`;
+    span.textContent = showReopenedStatus ? "Reopened" : (STATUS_LABELS[status] || String(status || "Pending"));
     return span;
 }
 
@@ -203,6 +206,12 @@ function createQueueRow(ticket) {
     const colStatus = document.createElement("div");
     colStatus.className = "queue-col-status";
     colStatus.appendChild(makeStatusBadge(ticket.status, ticket.is_reopened));
+    if (ticket.procurement_label) {
+        const procBadge = document.createElement("span");
+        procBadge.className = "badge rounded-pill text-bg-light border text-secondary mt-1 d-inline-block";
+        procBadge.textContent = ticket.procurement_label;
+        colStatus.appendChild(procBadge);
+    }
 
     const colUpdated = document.createElement("div");
     colUpdated.className = "ticket-updated-time queue-col-updated";
@@ -216,7 +225,11 @@ function createQueueRow(ticket) {
         claimBtn.type = "button";
         claimBtn.className = "btn-queue-claim";
         const isPreAssigned = Boolean(ticket.assigned_to && ticket.is_claimed_by_me);
-        claimBtn.innerHTML = `<i class="bi bi-check2-circle"></i> <span>${isPreAssigned ? "Acknowledge" : "Claim"}</span>`;
+        const icon = document.createElement("i");
+        icon.className = "bi bi-check2-circle";
+        const label = document.createElement("span");
+        label.textContent = isPreAssigned ? "Acknowledge" : "Claim";
+        claimBtn.append(icon, document.createTextNode(" "), label);
         claimBtn.addEventListener("click", async (e) => {
             e.stopPropagation();
             await handleClaim(ticket.id, claimBtn);
@@ -419,7 +432,11 @@ function createReopenedCard(ticket) {
         claimBtn.type = "button";
         claimBtn.className = "btn-queue-claim";
         const isPreAssigned = Boolean(ticket.assigned_to && ticket.is_claimed_by_me);
-        claimBtn.innerHTML = `<i class="bi bi-check2-circle"></i> <span>${isPreAssigned ? "Acknowledge &amp; Rework" : "Claim &amp; Rework"}</span>`;
+        const icon = document.createElement("i");
+        icon.className = "bi bi-check2-circle";
+        const label = document.createElement("span");
+        label.textContent = isPreAssigned ? "Acknowledge & Rework" : "Claim & Rework";
+        claimBtn.append(icon, document.createTextNode(" "), label);
         claimBtn.addEventListener("click", async (e) => {
             e.stopPropagation();
             await handleClaim(ticket.id, claimBtn);
@@ -633,9 +650,10 @@ function clearProofFile() {
 }
 
 function openPhotoLightbox(url, caption) {
-    if (!url) return;
+    const safeUrl = safeMediaUrl(url);
+    if (!safeUrl) return;
     document.getElementById("lightboxTitle").textContent = caption || "Photo Evidence";
-    document.getElementById("lightboxImg").src = url;
+    document.getElementById("lightboxImg").src = safeUrl;
     bootstrap.Modal.getOrCreateInstance(document.getElementById("photoLightboxModal")).show();
 }
 
@@ -647,6 +665,12 @@ function populateTicketModal(detail) {
     const statusWrap = document.getElementById("mtStatusWrap");
     statusWrap.innerHTML = "";
     statusWrap.appendChild(makeStatusBadge(detail.status, detail.is_reopened));
+    if (detail.procurement_label) {
+        const procPill = document.createElement("span");
+        procPill.className = "badge rounded-pill text-bg-light border text-secondary ms-1";
+        procPill.textContent = detail.procurement_label;
+        statusWrap.appendChild(procPill);
+    }
 
     document.getElementById("mtAsset").textContent = detail.asset;
     document.getElementById("mtCategory").textContent = detail.category_name;
@@ -675,30 +699,36 @@ function populateTicketModal(detail) {
 
     const photoWrap = document.getElementById("mtPhotoWrap");
     const photoImg = document.getElementById("mtPhotoImg");
-    if (detail.photo_url) {
-        photoImg.src = detail.photo_url;
-        photoImg.onclick = () => openPhotoLightbox(detail.photo_url, `${detail.ticket_code} — Damage Photo`);
+    const safePhotoUrl = safeMediaUrl(detail.photo_url);
+    if (safePhotoUrl) {
+        photoImg.src = safePhotoUrl;
+        photoImg.onclick = () => openPhotoLightbox(safePhotoUrl, `${detail.ticket_code} — Damage Photo`);
         photoWrap.hidden = false;
     } else {
+        photoImg.removeAttribute("src");
         photoWrap.hidden = true;
     }
 
     const resWrap = document.getElementById("mtResolutionWrap");
-    if (detail.resolution_notes || detail.resolution_photo_url) {
+    const safeResPhotoUrl = safeMediaUrl(detail.resolution_photo_url);
+    if (detail.resolution_notes || safeResPhotoUrl) {
         document.getElementById("mtResolutionNotes").textContent =
             detail.resolution_notes || "Resolved by maintenance personnel.";
         const resImg = document.getElementById("mtResPhotoImg");
-        if (detail.resolution_photo_url) {
-            resImg.src = detail.resolution_photo_url;
-            resImg.onclick = () => openPhotoLightbox(detail.resolution_photo_url, `${detail.ticket_code} — After-Repair Proof`);
+        if (safeResPhotoUrl) {
+            resImg.src = safeResPhotoUrl;
+            resImg.onclick = () => openPhotoLightbox(safeResPhotoUrl, `${detail.ticket_code} — After-Repair Proof`);
             resImg.hidden = false;
         } else {
+            resImg.removeAttribute("src");
             resImg.hidden = true;
         }
         resWrap.hidden = false;
     } else {
         resWrap.hidden = true;
     }
+
+    renderProcurementRequests(detail.parts_requests || []);
 
     // Timeline
     const timelineEl = document.getElementById("mtTimeline");
@@ -762,9 +792,9 @@ function populateTicketModal(detail) {
                 holdReasonEl.textContent = "—";
             }
         }
-        const actionTabs = document.getElementById("mtActionTabs");
-        if (actionTabs) actionTabs.hidden = isOnHold;
+        document.getElementById("tabItemResolve").hidden = isOnHold;
         document.getElementById("tabItemHold").hidden = isOnHold;
+        document.getElementById("tabItemParts").hidden = false;
         const submitResolveBtn = document.getElementById("btnSubmitResolve");
         if (submitResolveBtn) {
             submitResolveBtn.innerHTML = isOnHold
@@ -773,22 +803,146 @@ function populateTicketModal(detail) {
         }
         document.getElementById("mtResolutionInput").value = "";
         document.getElementById("mtHoldRemarks").value = "";
+        document.getElementById("mtPartItemName").value = "";
+        document.getElementById("mtPartQuantity").value = "1";
+        document.getElementById("mtPartJustification").value = "";
         clearProofFile();
         showActionTab("resolve");
+    }
+}
+
+const PROCUREMENT_LABELS = {
+    pending_supply: "Pending Supply Review",
+    issued: "Parts Issued",
+    awaiting_budget: "Awaiting Budget Approval",
+    ordered: "Ordered (Awaiting Delivery)",
+    arrived: "Arrived at Supply Office",
+    budget_rejected: "Budget Declined",
+    cancelled: "Cancelled",
+};
+
+function renderProcurementRequests(requests) {
+    const wrap = document.getElementById("mtProcurementWrap");
+    const list = document.getElementById("mtProcurementList");
+    if (!wrap || !list) return;
+    list.innerHTML = "";
+
+    if (!requests.length) {
+        wrap.hidden = true;
+        return;
+    }
+
+    requests.forEach((req) => {
+        const item = document.createElement("div");
+        item.className = "p-2 bg-white rounded border small";
+
+        const top = document.createElement("div");
+        top.className = "d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1";
+
+        const title = document.createElement("span");
+        title.className = "fw-semibold text-dark";
+        const typeLabel = req.request_type === "asset_replacement" ? "Replacement" : "Part";
+        title.textContent = `${req.request_code} · ${req.item_name} (×${req.quantity}) · ${typeLabel}`;
+
+        const badge = document.createElement("span");
+        const isDeclined = req.status === "budget_rejected";
+        const isReady = req.status === "issued" || req.status === "arrived";
+        badge.className = `badge rounded-pill ${
+            isDeclined ? "text-bg-danger" : isReady ? "text-bg-success" : "text-bg-warning"
+        }`;
+        badge.textContent = PROCUREMENT_LABELS[req.status] || req.status;
+
+        top.append(title, badge);
+        item.appendChild(top);
+
+        const notes = [];
+        if (req.po_reference) notes.push(`PO: ${req.po_reference}`);
+        if (req.supply_remarks) notes.push(`Supply: ${req.supply_remarks}`);
+        if (req.budget_remarks) notes.push(`Budget: ${req.budget_remarks}`);
+        if (notes.length) {
+            const sub = document.createElement("div");
+            sub.className = "text-muted";
+            sub.textContent = notes.join(" · ");
+            item.appendChild(sub);
+        }
+        list.appendChild(item);
+    });
+    wrap.hidden = false;
+}
+
+async function ensureSupplyCatalogLoaded() {
+    if (state.supplyCatalog) {
+        populatePartsSelectors();
+        return;
+    }
+    try {
+        state.supplyCatalog = await maintenanceService.getSupplyCatalog(state.session.accessToken);
+        populatePartsSelectors();
+    } catch (err) {
+        showFeedback("mtActionFeedback", err.message || "Unable to load supply catalog.", "error");
+    }
+}
+
+function populatePartsSelectors() {
+    const catalog = state.supplyCatalog;
+    if (!catalog) return;
+
+    const partType = document.getElementById("mtPartType")?.value || "spare_part";
+    const catSelect = document.getElementById("mtCatalogSelect");
+    const deptSelect = document.getElementById("mtPartDepartment");
+
+    if (catSelect) {
+        catSelect.innerHTML = `<option value="">Custom / unlisted item…</option>`;
+        if (partType === "asset_replacement") {
+            (catalog.assets || []).forEach((asset) => {
+                const opt = document.createElement("option");
+                opt.value = `asset:${asset.id}`;
+                opt.textContent = `${asset.asset_tag} — ${asset.name} (${asset.building || "Campus"})`;
+                opt.dataset.name = asset.name;
+                if (asset.department_id) opt.dataset.departmentId = String(asset.department_id);
+                catSelect.appendChild(opt);
+            });
+        } else {
+            (catalog.parts || []).forEach((part) => {
+                const opt = document.createElement("option");
+                opt.value = `part:${part.id}`;
+                opt.textContent = `${part.sku} — ${part.name} (Stock: ${part.quantity_on_hand} ${part.unit})`;
+                opt.dataset.name = part.name;
+                catSelect.appendChild(opt);
+            });
+        }
+    }
+
+    if (deptSelect && deptSelect.options.length <= 1) {
+        (catalog.departments || []).forEach((dept) => {
+            const opt = document.createElement("option");
+            opt.value = String(dept.id);
+            opt.textContent = `${dept.code} — ${dept.name}`;
+            deptSelect.appendChild(opt);
+        });
     }
 }
 
 function showActionTab(mode) {
     const resolveBtn = document.getElementById("tabBtnResolve");
     const holdBtn = document.getElementById("tabBtnHold");
+    const partsBtn = document.getElementById("tabBtnParts");
     const panelResolve = document.getElementById("panelResolve");
     const panelHold = document.getElementById("panelHold");
+    const panelParts = document.getElementById("panelParts");
 
     const isResolve = mode === "resolve";
-    resolveBtn.classList.toggle("active", isResolve);
-    holdBtn.classList.toggle("active", !isResolve);
-    panelResolve.hidden = !isResolve;
-    panelHold.hidden = isResolve;
+    const isHold = mode === "hold";
+    const isParts = mode === "parts";
+    resolveBtn?.classList.toggle("active", isResolve);
+    holdBtn?.classList.toggle("active", isHold);
+    partsBtn?.classList.toggle("active", isParts);
+    if (panelResolve) panelResolve.hidden = !isResolve;
+    if (panelHold) panelHold.hidden = !isHold;
+    if (panelParts) panelParts.hidden = !isParts;
+    if (isParts) {
+        ensureSupplyCatalogLoaded();
+    }
 }
 
 async function openTicketModal(ticketId) {
@@ -824,6 +978,80 @@ async function openTicketModal(ticketId) {
 function initModalHandlers() {
     document.getElementById("tabBtnResolve")?.addEventListener("click", () => showActionTab("resolve"));
     document.getElementById("tabBtnHold")?.addEventListener("click", () => showActionTab("hold"));
+    document.getElementById("tabBtnParts")?.addEventListener("click", () => showActionTab("parts"));
+    document.getElementById("btnCancelPartsTab")?.addEventListener("click", () => showActionTab("resolve"));
+
+    document.getElementById("mtPartType")?.addEventListener("change", () => {
+        populatePartsSelectors();
+    });
+
+    document.getElementById("mtCatalogSelect")?.addEventListener("change", function () {
+        const selected = this.options[this.selectedIndex];
+        if (!selected || !this.value) return;
+        if (selected.dataset.name) {
+            document.getElementById("mtPartItemName").value = selected.dataset.name;
+        }
+        if (selected.dataset.departmentId) {
+            document.getElementById("mtPartDepartment").value = selected.dataset.departmentId;
+        }
+    });
+
+    document.getElementById("btnSubmitPartsRequest")?.addEventListener("click", async function () {
+        if (!state.activeTicket) return;
+        hideFeedback("mtActionFeedback");
+        const prevStatus = state.activeTicket.status;
+        const requestType = document.getElementById("mtPartType").value;
+        const catalogVal = document.getElementById("mtCatalogSelect").value;
+        const itemName = document.getElementById("mtPartItemName").value.trim();
+        const quantity = Number.parseInt(document.getElementById("mtPartQuantity").value, 10);
+        const departmentVal = document.getElementById("mtPartDepartment").value;
+        const justification = document.getElementById("mtPartJustification").value.trim();
+
+        if (itemName.length < 2) {
+            showFeedback("mtActionFeedback", "Please enter the part or replacement item name.", "error");
+            return;
+        }
+        if (!Number.isInteger(quantity) || quantity < 1) {
+            showFeedback("mtActionFeedback", "Quantity must be at least 1.", "error");
+            return;
+        }
+        if (justification.length < 5) {
+            showFeedback("mtActionFeedback", "Please explain why this item is needed (min 5 characters).", "error");
+            return;
+        }
+
+        const payload = {
+            request_type: requestType,
+            item_name: itemName,
+            quantity,
+            justification,
+            spare_part_id: catalogVal.startsWith("part:") ? catalogVal.slice(5) : null,
+            asset_id: catalogVal.startsWith("asset:") ? catalogVal.slice(6) : null,
+            department_id: departmentVal ? Number.parseInt(departmentVal, 10) : null,
+        };
+
+        setButtonLoading(this, true, "Submit Supply Request");
+        try {
+            await maintenanceService.createPartsRequest(
+                state.session.accessToken,
+                state.activeTicket.id,
+                payload
+            );
+            const detail = await maintenanceService.getTicketDetail(
+                state.session.accessToken,
+                state.activeTicket.id
+            );
+            populateTicketModal(detail);
+            applyTicketToQueue(detail, { oldStatus: prevStatus });
+            showToast(`${detail.ticket_code} supply request sent — ticket placed On Hold.`, "success");
+            emitLiveSync("tickets");
+            loadQueue({ silent: true });
+        } catch (err) {
+            showFeedback("mtActionFeedback", err.message || "Unable to submit supply request.", "error");
+        } finally {
+            setButtonLoading(this, false, "Submit Supply Request");
+        }
+    });
 
     const proofInput = document.getElementById("mtProofPhoto");
     proofInput?.addEventListener("change", () => {
@@ -917,8 +1145,8 @@ function initModalHandlers() {
         if (!state.activeTicket) return;
         const prevStatus = state.activeTicket.status;
         const notes = document.getElementById("mtResolutionInput").value.trim();
-        if (notes.length < 5) {
-            showFeedback("mtActionFeedback", "Please enter resolution notes (at least 5 characters).", "error");
+        if (notes.length < 5 || notes.length > 1000) {
+            showFeedback("mtActionFeedback", "Please enter resolution notes (5 to 1000 characters).", "error");
             return;
         }
         if (!state.selectedProofFile) {

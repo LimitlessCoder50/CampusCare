@@ -29,6 +29,8 @@ body.campus-backdrop-page {
 /* Blurred campus_hd.png Backdrop across ALL 3 Portals & Reset Page */
 body.user-login-page,
 body.maintenance-login-page,
+body.supply-login-page,
+body.budget-login-page,
 body.admin-login-page,
 body.campus-backdrop-page {
     position: relative;
@@ -38,6 +40,8 @@ body.campus-backdrop-page {
 
 body.user-login-page::before,
 body.maintenance-login-page::before,
+body.supply-login-page::before,
+body.budget-login-page::before,
 body.admin-login-page::before,
 body.campus-backdrop-page::before {
     content: "";
@@ -59,8 +63,20 @@ body.maintenance-login-page::before {
                 url('../image/campus_hd.png') center center / cover no-repeat;
 }
 
+body.supply-login-page::before {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.42) 0%, rgba(15, 76, 129, 0.36) 50%, rgba(15, 23, 42, 0.56) 100%),
+                url('../image/campus_hd.png') center center / cover no-repeat;
+}
+
+body.budget-login-page::before {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.42) 0%, rgba(146, 64, 14, 0.36) 50%, rgba(15, 23, 42, 0.56) 100%),
+                url('../image/campus_hd.png') center center / cover no-repeat;
+}
+
 body.user-login-page .auth-split-container,
 body.maintenance-login-page .auth-split-container,
+body.supply-login-page .auth-split-container,
+body.budget-login-page .auth-split-container,
 body.admin-login-page .auth-split-container {
     background: var(--cc-white);
     box-shadow: 0 25px 70px -10px rgba(0, 0, 0, 0.45),
@@ -196,9 +212,15 @@ body.admin-login-page .auth-split-container {
     box-shadow: 0 0 0 4px rgba(30, 107, 55, 0.12) !important;
 }
 
-.input-focus-gold:focus {
+.input-focus-gold:focus,
+.input-focus-budget:focus {
     border-color: var(--cc-gold-dark) !important;
     box-shadow: 0 0 0 4px rgba(212, 175, 55, 0.18) !important;
+}
+
+.input-focus-supply:focus {
+    border-color: var(--cc-supply, #0F4C81) !important;
+    box-shadow: 0 0 0 4px rgba(15, 76, 129, 0.14) !important;
 }
 
 /* Input with password eye toggle */
@@ -259,9 +281,15 @@ body.admin-login-page .auth-split-container {
     border-color: var(--cc-green) !important;
 }
 
-.form-check-gold:checked {
+.form-check-gold:checked,
+.form-check-budget:checked {
     background-color: var(--cc-gold-dark) !important;
     border-color: var(--cc-gold-dark) !important;
+}
+
+.form-check-supply:checked {
+    background-color: var(--cc-supply, #0F4C81) !important;
+    border-color: var(--cc-supply, #0F4C81) !important;
 }
 
 .auth-link {
@@ -308,6 +336,20 @@ body.admin-login-page .auth-split-container {
     background: var(--cc-green-dark);
     transform: translateY(-1px);
     box-shadow: 0 8px 20px rgba(30, 107, 55, 0.25);
+}
+
+.btn-supply { background: var(--cc-supply, #0F4C81); }
+.btn-supply:hover:not(:disabled) {
+    background: var(--cc-supply-dark, #0A3459);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px rgba(15, 76, 129, 0.25);
+}
+
+.btn-budget { background: var(--cc-budget, #92400E); }
+.btn-budget:hover:not(:disabled) {
+    background: var(--cc-budget-dark, #78350F);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px rgba(146, 64, 14, 0.25);
 }
 
 .btn-auth-submit:disabled {
@@ -397,6 +439,14 @@ body.admin-login-page .auth-split-container {
 
 .visual-bg-maintenance {
     background: linear-gradient(170deg, #0e5418 0%, #136a21 40%, #58681b 70%, #9c6218 85%, #c65f18 100%);
+}
+
+.visual-bg-supply {
+    background: linear-gradient(170deg, #0A3459 0%, #0F4C81 45%, #1D6FA5 78%, #2E86AB 100%);
+}
+
+.visual-bg-budget {
+    background: linear-gradient(170deg, #5C2808 0%, #92400E 42%, #B88E1F 82%, #D4AF37 100%);
 }
 
 /* User Illustrations */
@@ -792,6 +842,16 @@ body.admin-login-page .auth-split-container {
 .setup-icon-box.green {
     background: linear-gradient(135deg, #1E6B37, #134C25);
     box-shadow: 0 6px 16px rgba(30, 107, 55, 0.28);
+}
+
+.setup-icon-box.supply {
+    background: linear-gradient(135deg, #0F4C81, #0A3459);
+    box-shadow: 0 6px 16px rgba(15, 76, 129, 0.28);
+}
+
+.setup-icon-box.budget {
+    background: linear-gradient(135deg, #92400E, #B88E1F);
+    box-shadow: 0 6px 16px rgba(146, 64, 14, 0.28);
 }
 
 .setup-title {

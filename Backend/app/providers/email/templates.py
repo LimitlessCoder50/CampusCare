@@ -198,3 +198,83 @@ def build_ticket_alert_email(
         text_body=text,
     )
 
+
+def build_office_invite_email(
+    *,
+    to_email: str,
+    role_label: str,
+    invite_link: str,
+    expiry_hours: int,
+    accent_hex: str = "#0F4C81",
+) -> EmailMessage:
+    safe_link = html.escape(invite_link, quote=True)
+    safe_role = html.escape(role_label)
+    safe_color = html.escape(accent_hex)
+    body = f"""
+      <p style="margin-top:0;">Hello,</p>
+      <p>You have been invited by the CampusCare Administrator to join the <strong>EVSU-OC {safe_role}</strong> portal.</p>
+      <div style="margin:24px 0;text-align:center;">
+        <a href="{safe_link}" style="display:inline-block;padding:13px 26px;background:{safe_color};color:#FFFFFF;text-decoration:none;font-weight:700;border-radius:10px;">
+          Activate Account &amp; Set Password
+        </a>
+      </div>
+      <p style="font-size:12.5px;color:#64748B;">Or copy and paste this link:<br>
+      <span style="word-break:break-all;color:{safe_color};">{safe_link}</span></p>
+      <p style="margin-bottom:0;">This invitation expires in <strong>{expiry_hours} hours</strong>.</p>
+    """
+    text = (
+        f"You have been invited to join the CampusCare EVSU-OC {role_label} Portal.\n\n"
+        f"Activate your account here (expires in {expiry_hours} hours):\n{invite_link}\n"
+    )
+    return EmailMessage(
+        to_email=to_email,
+        subject=f"[CampusCare] {role_label} Account Invitation",
+        html_body=_wrap_html(f"{role_label} Invitation", body),
+        text_body=text,
+    )
+
+
+def build_procurement_alert_email(
+    *,
+    to_email: str,
+    first_name: str,
+    subject_title: str,
+    intro_text: str,
+    details: list[tuple[str, str]],
+    portal_url: str,
+    button_label: str,
+    accent_hex: str = "#0F4C81",
+) -> EmailMessage:
+    safe_name = html.escape(first_name)
+    safe_title = html.escape(subject_title)
+    safe_intro = html.escape(intro_text)
+    safe_url = html.escape(portal_url, quote=True)
+    safe_btn = html.escape(button_label)
+    safe_color = html.escape(accent_hex)
+
+    rows_html = "".join(
+        f'<tr><td width="140" style="color:#64748B;font-weight:600;">{html.escape(k)}</td>'
+        f'<td>{html.escape(v)}</td></tr>'
+        for k, v in details
+    )
+    rows_text = "\n".join(f"{k}: {v}" for k, v in details)
+    body = f"""
+      <p style="margin-top:0;">Hi <strong>{safe_name}</strong>,</p>
+      <p>{safe_intro}</p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;font-size:13.5px;margin:16px 0;">
+        {rows_html}
+      </table>
+      <div style="margin:22px 0;text-align:center;">
+        <a href="{safe_url}" style="display:inline-block;padding:12px 24px;background:{safe_color};color:#FFFFFF;text-decoration:none;font-weight:700;border-radius:10px;">
+          {safe_btn}
+        </a>
+      </div>
+    """
+    text = f"Hi {first_name},\n\n{intro_text}\n\n{rows_text}\n\nOpen Portal: {portal_url}\n"
+    return EmailMessage(
+        to_email=to_email,
+        subject=f"[CampusCare] {subject_title}",
+        html_body=_wrap_html(safe_title, body),
+        text_body=text,
+    )
+

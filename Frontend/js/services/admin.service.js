@@ -125,4 +125,62 @@ export const adminService = {
             { token }
         );
     },
+
+    async listOffices(token, { role = null, search = null } = {}) {
+        return apiRequest(`/admin/offices/personnel${qs({ role, search })}`, { token });
+    },
+
+    async updateOfficeStaff(token, role, staffId, payload) {
+        return apiRequest(`/admin/offices/personnel/${role}/${staffId}`, {
+            method: "PATCH",
+            token,
+            body: payload,
+        });
+    },
+
+    async listOfficeInvitations(token, { role = null } = {}) {
+        return apiRequest(`/admin/offices/invitations${qs({ role })}`, { token });
+    },
+
+    async inviteOfficeStaff(token, { email, role }) {
+        return apiRequest("/admin/offices/invite", {
+            method: "POST",
+            token,
+            body: { email, role },
+        });
+    },
+
+    async resendOfficeInvite(token, invitationId) {
+        return apiRequest(`/admin/offices/invitations/${invitationId}/resend`, {
+            method: "POST",
+            token,
+        });
+    },
+
+    async revokeOfficeInvite(token, invitationId) {
+        return apiRequest(`/admin/offices/invitations/${invitationId}/revoke`, {
+            method: "POST",
+            token,
+        });
+    },
+
+    async listDepartments(token) {
+        return apiRequest("/admin/departments", { token });
+    },
+
+    async createDepartment(token, { code, name }) {
+        return apiRequest("/admin/departments", {
+            method: "POST",
+            token,
+            body: { code, name },
+        });
+    },
+
+    async updateDepartment(token, deptId, payload) {
+        return apiRequest(`/admin/departments/${deptId}`, {
+            method: "PATCH",
+            token,
+            body: payload,
+        });
+    },
 };

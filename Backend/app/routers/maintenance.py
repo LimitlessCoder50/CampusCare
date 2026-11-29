@@ -2,13 +2,18 @@
 
 from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError as PydanticValidationError
 
+from app.core.config import Settings, get_settings
 from app.core.dependencies import (
     get_current_maintenance,
     get_maintenance_service,
     get_routing_service,
+    get_supply_service,
     invalidate_actor_cache,
 )
+from app.providers.storage.image_processor import read_upload_bytes_limited
 from app.schemas.auth import ActorProfileResponse
 from app.schemas.maintenance import (
     MaintenanceAvailabilityRequest,
@@ -16,12 +21,15 @@ from app.schemas.maintenance import (
     MaintenanceProfileUpdateRequest,
     MaintenanceQueueResponse,
     MaintenanceScope,
+    MaintenanceStatusUpdateRequest,
     MaintenanceTargetStatus,
     MaintenanceTicketDetail,
 )
+from app.schemas.supply import PartsRequestCreateRequest, PartsRequestSummary
 from app.schemas.ticket import TicketStatus
 from app.services.maintenance_service import MaintenanceService
 from app.services.routing_service import RoutingService
+from app.services.supply_service import SupplyService
 
 router = APIRouter(prefix="/maintenance", tags=["Maintenance"])
 
@@ -78,19 +86,39 @@ async def update_ticket_status(
     request: Request,
     personnel: Annotated[ActorProfileResponse, Depends(get_current_maintenance)],
     maintenance_service: Annotated[MaintenanceService, Depends(get_maintenance_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
     status: Annotated[MaintenanceTargetStatus, Form(...)],
     remarks: Annotated[str | None, Form()] = None,
     resolution_notes: Annotated[str | None, Form()] = None,
     resolution_photo: UploadFile | None = File(default=None),
 ) -> MaintenanceTicketDetail:
-    photo_bytes = await resolution_photo.read() if resolution_photo else None
+    form = await request.form()
+    allowed_keys = {"status", "remarks", "resolution_notes", "resolution_photo"}
+    extra_fields = {k: form[k] for k in form.keys() if k not in allowed_keys}
+
+    try:
+        payload = MaintenanceStatusUpdateRequest(
+            status=status,
+            remarks=remarks,
+            resolution_notes=resolution_notes,
+            **extra_fields,
+        )
+    except PydanticValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
+
+    max_bytes = settings.max_upload_size_mb * 1024 * 1024
+    photo_bytes = (
+        await read_upload_bytes_limited(resolution_photo, max_bytes=max_bytes)
+        if resolution_photo
+        else None
+    )
     photo_filename = resolution_photo.filename if resolution_photo else None
     return await maintenance_service.update_ticket_status(
         personnel,
         ticket_id,
-        new_status=status,
-        remarks=remarks,
-        resolution_notes=resolution_notes,
+        new_status=payload.status,
+        remarks=payload.remarks,
+        resolution_notes=payload.resolution_notes,
         photo_bytes=photo_bytes if photo_bytes else None,
         photo_filename=photo_filename,
         ip_address=_client_ip(request),
@@ -140,3 +168,26 @@ async def update_maintenance_profile(
     invalidate_actor_cache(personnel.id)
     return result
 
+
+@router.get("/supply-catalog")
+async def get_supply_catalog_for_maintenance(
+    _personnel: Annotated[ActorProfileResponse, Depends(get_current_maintenance)],
+    maintenance_service: Annotated[MaintenanceService, Depends(get_maintenance_service)],
+) -> dict:
+    return await maintenance_service.get_supply_catalog()
+
+
+@router.post("/tickets/{ticket_id}/parts-requests", response_model=PartsRequestSummary, status_code=201)
+async def request_parts_or_replacement(
+    ticket_id: str,
+    payload: PartsRequestCreateRequest,
+    request: Request,
+    personnel: Annotated[ActorProfileResponse, Depends(get_current_maintenance)],
+    supply_service: Annotated[SupplyService, Depends(get_supply_service)],
+) -> PartsRequestSummary:
+    return await supply_service.create_parts_request_from_maintenance(
+        personnel,
+        ticket_id,
+        payload,
+        ip_address=_client_ip(request),
+    )

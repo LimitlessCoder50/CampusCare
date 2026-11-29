@@ -10,9 +10,11 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
+from app.routers.budget import router as budget_router
 from app.routers.categories import router as categories_router
 from app.routers.logs import router as logs_router
 from app.routers.maintenance import router as maintenance_router
+from app.routers.supply import router as supply_router
 from app.routers.tickets import router as tickets_router
 from app.schemas.common import HealthResponse, PublicConfigResponse
 
@@ -61,6 +63,8 @@ def create_app() -> FastAPI:
     app.include_router(categories_router, prefix="/api/v1")
     app.include_router(tickets_router, prefix="/api/v1")
     app.include_router(maintenance_router, prefix="/api/v1")
+    app.include_router(supply_router, prefix="/api/v1")
+    app.include_router(budget_router, prefix="/api/v1")
     app.include_router(admin_router, prefix="/api/v1")
     app.include_router(logs_router, prefix="/api/v1")
 

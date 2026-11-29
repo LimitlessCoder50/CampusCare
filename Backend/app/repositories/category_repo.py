@@ -45,8 +45,14 @@ class CategoryRepository:
         all_rows = await self.list_all()
         return [r for r in all_rows if int(r["id"]) in target]
 
-    async def get_by_id(self, category_id: int) -> dict[str, Any] | None:
+    async def get_by_id(self, category_id: int, *, bypass_cache: bool = False) -> dict[str, Any] | None:
         cid = int(category_id)
+        if bypass_cache and self._cache_key():
+            return await self._db.select_one(
+                "categories",
+                columns="id,name,description,is_active",
+                filters={"id": f"eq.{cid}"},
+            )
         for r in await self.list_all():
             if int(r["id"]) == cid:
                 return r
