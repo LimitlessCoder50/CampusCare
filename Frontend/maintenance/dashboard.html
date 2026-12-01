@@ -11,9 +11,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/tokens.css?v=20261125a">
-    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261125a">
+    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261201e">
     <link rel="stylesheet" href="../css/auth.css?v=20261125a">
-    <link rel="stylesheet" href="../css/maintenance-dashboard.css?v=20261125a">
+    <link rel="stylesheet" href="../css/maintenance-dashboard.css?v=20261201c">
 </head>
 
 <body class="dashboard-body theme-maintenance">
@@ -49,14 +49,15 @@
                             <span class="active-pill-indicator"></span>
                             <span class="sidebar-icon-wrap"><i class="bi bi-wrench-adjustable-circle"></i></span>
                             <span class="sidebar-label">My Claimed Work</span>
+                            <span class="sidebar-nav-badge" id="sidebarMyWorkBadge" hidden>0</span>
                         </a>
                     </li>
                     <li>
-                        <a href="#reopened" class="sidebar-nav-link" id="navQueueReopened" data-view-target="viewReopened">
+                        <a href="#alerts" class="sidebar-nav-link" id="navAlerts" data-view-target="viewAlerts">
                             <span class="active-pill-indicator"></span>
-                            <span class="sidebar-icon-wrap"><i class="bi bi-arrow-counterclockwise"></i></span>
-                            <span class="sidebar-label">Reopened Work</span>
-                            <span class="sidebar-nav-badge" id="sidebarReopenedBadge" hidden>0</span>
+                            <span class="sidebar-icon-wrap"><i class="bi bi-bell"></i></span>
+                            <span class="sidebar-label">Alerts</span>
+                            <span class="sidebar-nav-badge" id="sidebarAlertsBadge" hidden>0</span>
                         </a>
                     </li>
                 </ul>
@@ -69,7 +70,10 @@
                         <a href="#profile" class="sidebar-nav-link" id="navProfile" data-view-target="viewProfile">
                             <span class="active-pill-indicator"></span>
                             <span class="sidebar-avatar-circle user-initials">M</span>
-                            <span class="sidebar-label user-display-name">Account</span>
+                            <span class="sidebar-label sidebar-user-meta">
+                                <span class="user-display-name">Account</span>
+                                <span class="sidebar-user-role">Maintenance Personnel</span>
+                            </span>
                         </a>
                     </li>
                     <li>
@@ -123,19 +127,7 @@
                     <!-- Toolbar -->
                     <div class="queue-toolbar">
                         <div class="d-flex flex-wrap gap-2 align-items-center">
-                            <div class="filter-pills" role="tablist" aria-label="Queue scope">
-                                <button type="button" class="filter-pill scope-pill active" data-scope="all">All Visible</button>
-                                <button type="button" class="filter-pill scope-pill" data-scope="available">Ready to Claim</button>
-                            </div>
-
-                            <select id="statusFilterSelect" class="form-select form-select-sm" style="width: auto; border-radius: 20px;" aria-label="Filter by status">
-                                <option value="all">All Statuses</option>
-                                <option value="pending">Pending</option>
-                                <option value="in_progress">In Progress</option>
-                                <option value="on_hold">On Hold</option>
-                                <option value="resolved">Resolved</option>
-                                <option value="closed">Closed</option>
-                            </select>
+                            <span class="small fw-semibold text-muted">Unclaimed &amp; Unacknowledged Reports</span>
                         </div>
 
                         <div class="queue-controls-right">
@@ -191,6 +183,7 @@
                     <div class="queue-toolbar">
                         <div class="filter-pills" role="tablist" aria-label="Claimed work status">
                             <button type="button" class="filter-pill mywork-filter-pill active" data-mywork-status="all">All Claimed</button>
+                            <button type="button" class="filter-pill mywork-filter-pill" data-mywork-status="pending">Reopened</button>
                             <button type="button" class="filter-pill mywork-filter-pill" data-mywork-status="in_progress">In Progress</button>
                             <button type="button" class="filter-pill mywork-filter-pill" data-mywork-status="on_hold">On Hold</button>
                             <button type="button" class="filter-pill mywork-filter-pill" data-mywork-status="resolved">Resolved</button>
@@ -221,110 +214,135 @@
                     </div>
                 </section>
 
-                <!-- 3. REOPENED WORK (DEDICATED PAGE WITH USER REASONS) -->
-                <section class="dash-view" id="viewReopened" hidden>
+                <!-- 3. ALERTS & NOTIFICATIONS -->
+                <section class="dash-view" id="viewAlerts" hidden>
                     <div class="dash-header-row flex-wrap">
                         <div>
-                            <h1 class="dash-heading-title">Reopened Work</h1>
-                            <p class="dash-heading-sub">Resolved reports reopened by reporters, including their explanation of what remains unresolved.</p>
+                            <h1 class="dash-heading-title">Alerts</h1>
+                            <p class="dash-heading-sub">New assignments, reopened tickets, supply updates, and administrator notices.</p>
                         </div>
-                        <span class="reopened-summary-pill" id="reopenedHeaderCount">0 active</span>
-                    </div>
-
-                    <div class="queue-toolbar">
-                        <div class="filter-pills" role="tablist" aria-label="Reopened ticket status">
-                            <button type="button" class="filter-pill reopened-filter-pill active" data-reopen-status="active">Needs Attention</button>
-                            <button type="button" class="filter-pill reopened-filter-pill" data-reopen-status="pending">Pending Claim</button>
-                            <button type="button" class="filter-pill reopened-filter-pill" data-reopen-status="in_progress">In Progress</button>
-                            <button type="button" class="filter-pill reopened-filter-pill" data-reopen-status="on_hold">On Hold</button>
-                            <button type="button" class="filter-pill reopened-filter-pill" data-reopen-status="resolved">Re-Resolved</button>
-                        </div>
-
-                        <div class="queue-controls-right">
-                            <div class="tickets-search-wrap">
-                                <i class="bi bi-search text-muted"></i>
-                                <input type="text" id="reopenedSearchInput" placeholder="Search ticket ID, asset, room, or reason...">
-                            </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-light border btn-sm fw-semibold" id="btnMarkAllAlertsRead">
+                                <i class="bi bi-check2-all"></i> Mark all as read
+                            </button>
                         </div>
                     </div>
 
-                    <div id="reopenedCardsList" class="reopened-list" role="list"></div>
-                    <div class="pt-3">
-                        <span class="small text-muted" id="reopenedShowingCount">Showing 0 reopened tickets</span>
+                    <div class="filter-pills mb-3" role="tablist" aria-label="Alert filters">
+                        <button type="button" class="filter-pill alert-filter-pill active" data-alert-filter="all">All</button>
+                        <button type="button" class="filter-pill alert-filter-pill" data-alert-filter="unread">Unread</button>
+                        <button type="button" class="filter-pill alert-filter-pill" data-alert-filter="action">Action Needed</button>
+                    </div>
+
+                    <div class="dash-card p-3 p-md-4">
+                        <div class="alerts-feed-list" id="alertsList" role="list">
+                            <div class="tickets-empty"><p class="text-muted small mb-0">Loading alerts…</p></div>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center pt-3">
+                            <span class="small text-muted" id="alertsShowingCount">Showing 0 alerts</span>
+                        </div>
                     </div>
                 </section>
 
-                <!-- 3. PROFILE & ALERT CHANNEL -->
+                <!-- 4. PROFILE & ALERT CHANNEL -->
                 <section class="dash-view" id="viewProfile" hidden>
                     <div class="dash-header-row">
                         <div>
                             <h1 class="dash-heading-title">My Profile</h1>
-                            <p class="dash-heading-sub">Account details, read-only specialization, alert phone &amp; password security</p>
+                            <p class="dash-heading-sub">Account overview, assigned specialties, alert channel, and password security.</p>
                         </div>
                     </div>
 
-                    <div class="dash-card">
-                        <h2 class="h6 fw-bold mb-3">Technician Identity &amp; Admin-Assigned Specialization</h2>
-                        <div class="row g-3 mb-4">
-                            <div class="col-md-4">
-                                <small class="text-muted d-block">First Name</small>
-                                <strong id="profileFirstName">—</strong>
+                    <div class="row g-3 align-items-start">
+                        <!-- Left Column: Identity & Contact Settings -->
+                        <div class="col-12 col-lg-7 d-flex flex-column gap-3">
+                            <!-- Account Overview Card -->
+                            <div class="dash-card p-4">
+                                <div class="d-flex align-items-center gap-3 mb-4">
+                                    <div class="profile-avatar-lg user-initials" style="background: var(--dash-maroon);">M</div>
+                                    <div class="min-w-0">
+                                        <h2 class="h5 fw-bold mb-0 user-display-name text-truncate">—</h2>
+                                        <div class="text-muted small text-truncate" id="profileEmail">—</div>
+                                        <span class="badge rounded-pill mt-1" style="background: var(--cc-green-soft); color: var(--cc-green-dark);">Maintenance Personnel</span>
+                                    </div>
+                                </div>
+
+                                <div class="row g-2 p-3 rounded-3 bg-light border mb-3">
+                                    <div class="col-sm-4">
+                                        <small class="text-muted d-block">First Name</small>
+                                        <strong class="small" id="profileFirstName">—</strong>
+                                    </div>
+                                    <div class="col-sm-4">
+                                        <small class="text-muted d-block">Middle Name</small>
+                                        <strong class="small" id="profileMiddleName">—</strong>
+                                    </div>
+                                    <div class="col-sm-4">
+                                        <small class="text-muted d-block">Last Name</small>
+                                        <strong class="small" id="profileLastName">—</strong>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                                        <small class="text-muted fw-semibold">Assigned Specialization</small>
+                                        <small class="text-muted">Admin-Managed · Read-Only</small>
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-2" id="profileSpecialties">
+                                        <span class="text-muted small">—</span>
+                                    </div>
+                                </div>
                             </div>
-                            <div class="col-md-4">
-                                <small class="text-muted d-block">Middle Name</small>
-                                <strong id="profileMiddleName">—</strong>
-                            </div>
-                            <div class="col-md-4">
-                                <small class="text-muted d-block">Last Name</small>
-                                <strong id="profileLastName">—</strong>
-                            </div>
-                            <div class="col-md-6">
-                                <small class="text-muted d-block">Email Address</small>
-                                <strong id="profileEmail">—</strong>
-                            </div>
-                            <div class="col-md-6">
-                                <small class="text-muted d-block">Alert Channel Status</small>
-                                <strong id="profilePhone">—</strong>
-                            </div>
-                            <div class="col-12">
-                                <small class="text-muted d-block">Assigned Specialization (Admin-Managed · Read-Only)</small>
-                                <strong id="profileSpecialties">—</strong>
+
+                            <!-- Contact & Alert Channel Card -->
+                            <div class="dash-card p-4">
+                                <h3 class="h6 fw-bold mb-1">
+                                    <i class="bi bi-broadcast me-1" style="color: var(--dash-maroon);"></i> Contact &amp; Alert Channel
+                                </h3>
+                                <p class="text-muted small mb-3">
+                                    Add a Philippine mobile number for primary SMS alerts, or leave blank to use Gmail SMTP fallback.
+                                </p>
+
+                                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 px-3 py-2 rounded-3 bg-light border mb-3">
+                                    <small class="text-muted fw-semibold">Active Channel</small>
+                                    <strong class="small" id="profilePhone">—</strong>
+                                </div>
+
+                                <div id="profileContactFeedback" class="feedback-box"></div>
+                                <form id="profileContactForm" class="row g-3" novalidate>
+                                    <div class="col-md-6">
+                                        <label for="maintPhoneInput" class="form-label small fw-semibold">Mobile Number (Optional · PH)</label>
+                                        <input type="text" class="form-control maint-form-input" id="maintPhoneInput"
+                                            placeholder="09171234567 or +639171234567" maxlength="25">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="maintDepartmentInput" class="form-label small fw-semibold">Department / Unit</label>
+                                        <input type="text" class="form-control maint-form-input" id="maintDepartmentInput"
+                                            placeholder="e.g., General Services Office" maxlength="120">
+                                    </div>
+                                    <div class="col-12">
+                                        <button type="submit" class="btn-dash-primary" id="btnSaveProfileContact">
+                                            <i class="bi bi-check2"></i> Save Contact Details
+                                        </button>
+                                    </div>
+                                </form>
                             </div>
                         </div>
 
-                        <hr>
-                        <h3 class="h6 fw-bold mb-2">Contact &amp; Alert Channel Settings</h3>
-                        <p class="text-muted small mb-3">
-                            Add or update your Philippine mobile number to receive primary SMS alerts (leave blank to automatically use Gmail SMTP fallback).
-                        </p>
-                        <div id="profileContactFeedback" class="feedback-box"></div>
-                        <form id="profileContactForm" class="row g-3 mb-4" novalidate>
-                            <div class="col-md-6">
-                                <label for="maintPhoneInput" class="form-label small fw-semibold">Mobile Number (Optional · PH Format)</label>
-                                <input type="text" class="form-control maint-form-input" id="maintPhoneInput"
-                                    placeholder="e.g., 09171234567 or +639171234567" maxlength="25">
-                            </div>
-                            <div class="col-md-6">
-                                <label for="maintDepartmentInput" class="form-label small fw-semibold">Department / Unit</label>
-                                <input type="text" class="form-control maint-form-input" id="maintDepartmentInput"
-                                    placeholder="e.g., General Services Office" maxlength="120">
-                            </div>
-                            <div class="col-12">
-                                <button type="submit" class="btn-dash-primary" id="btnSaveProfileContact">
-                                    <i class="bi bi-check2"></i> Save Contact Details
+                        <!-- Right Column: Security -->
+                        <div class="col-12 col-lg-5">
+                            <div class="dash-card p-4">
+                                <h3 class="h6 fw-bold mb-1">
+                                    <i class="bi bi-shield-lock me-1" style="color: var(--dash-maroon);"></i> Password &amp; Security
+                                </h3>
+                                <p class="text-muted small mb-3">
+                                    Request a time-limited password reset link sent directly to your registered Gmail address.
+                                </p>
+                                <div id="profilePasswordFeedback" class="feedback-box"></div>
+                                <button type="button" id="btnRequestPasswordReset" class="btn-dash-primary w-100 justify-content-center">
+                                    <i class="bi bi-envelope-fill"></i> Send Reset Link to Gmail
                                 </button>
                             </div>
-                        </form>
-
-                        <hr>
-                        <h3 class="h6 fw-bold mb-2">Change Password</h3>
-                        <p class="text-muted small mb-3">
-                            Clicking below sends a time-limited reset link to your registered Gmail address before changing your password.
-                        </p>
-                        <div id="profilePasswordFeedback" class="feedback-box"></div>
-                        <button type="button" id="btnRequestPasswordReset" class="btn-dash-primary">
-                            <i class="bi bi-envelope-fill"></i> Send Reset Link to Gmail
-                        </button>
+                        </div>
                     </div>
                 </section>
 
@@ -338,14 +356,18 @@
             <i class="bi bi-broadcast fs-5"></i><span>Queue</span>
         </a>
         <a href="#mine" class="mobile-tab-item" data-mobile-view="viewMyWork">
-            <i class="bi bi-wrench-adjustable-circle fs-5"></i><span>My Work</span>
-        </a>
-        <a href="#reopened" class="mobile-tab-item" data-mobile-view="viewReopened">
             <span class="mobile-reopen-icon-wrap">
-                <i class="bi bi-arrow-counterclockwise fs-5"></i>
-                <span class="mobile-reopen-badge" id="mobileReopenedBadge" hidden>0</span>
+                <i class="bi bi-wrench-adjustable-circle fs-5"></i>
+                <span class="mobile-reopen-badge" id="mobileMyWorkBadge" hidden>0</span>
             </span>
-            <span>Reopened</span>
+            <span>My Work</span>
+        </a>
+        <a href="#alerts" class="mobile-tab-item" data-mobile-view="viewAlerts">
+            <span class="mobile-reopen-icon-wrap">
+                <i class="bi bi-bell fs-5"></i>
+                <span class="mobile-reopen-badge" id="mobileAlertsBadge" hidden>0</span>
+            </span>
+            <span>Alerts</span>
         </a>
         <a href="#profile" class="mobile-tab-item" data-mobile-view="viewProfile">
             <i class="bi bi-person-circle fs-5"></i><span>Profile</span>
@@ -565,7 +587,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script type="module" src="../js/pages/maintenance-dashboard.page.js?v=20261201b"></script>
+    <script type="module" src="../js/pages/maintenance-dashboard.page.js?v=20261201f"></script>
 </body>
 
 </html>

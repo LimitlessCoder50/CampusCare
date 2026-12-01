@@ -21,7 +21,7 @@ import {
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js";
+} from "../core/ui.js?v=20261201e";
 import { authService } from "../services/auth.service.js?v=20261127e";
 import { supplyService } from "../services/supply.service.js?v=20261201d";
 
@@ -57,6 +57,12 @@ const state = {
     partsCategory: "",
     assetWarranty: "",
     assetSearch: "",
+    ordersTab: "ready",
+    ordersSearch: "",
+    readyOrders: [],
+    incomingOrders: [],
+    ordersInFlight: false,
+    notifiedDueOrderIds: new Set(),
     stats: {
         pending_supply: 0,
         awaiting_budget: 0,
@@ -154,6 +160,116 @@ function renderSupplyStats() {
         (s.budget_approved || 0) + (s.ordered || 0) + (s.arrived || 0)
     );
     document.getElementById("kpiLowStock").textContent = String(s.low_stock_parts || 0);
+
+    const activeOrdersCount = Number(s.ordered || 0);
+    const badgeText = activeOrdersCount > 99 ? "99+" : String(activeOrdersCount);
+    ["sidebarOrdersBadge", "mobileOrdersBadge"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = badgeText;
+        el.hidden = activeOrdersCount <= 0;
+    });
+
+    const kpiReady = document.getElementById("kpiOrdersReady");
+    const kpiIncoming = document.getElementById("kpiOrdersIncoming");
+    if (kpiReady) kpiReady.textContent = String(s.budget_approved || 0);
+    if (kpiIncoming) kpiIncoming.textContent = String(activeOrdersCount);
+}
+
+function getLocalTodayIso() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+}
+
+function getDeliveryEtaInfo(expectedDateStr) {
+    if (!expectedDateStr) {
+        return { status: "none", label: "No ETA set", badgeCls: "text-bg-light border text-muted", isDue: false };
+    }
+    const clean = String(expectedDateStr).slice(0, 10);
+    const today = getLocalTodayIso();
+    if (clean < today) {
+        return {
+            status: "overdue",
+            label: `Delivery Overdue (ETA ${clean})`,
+            badgeCls: "text-bg-danger",
+            isDue: true,
+        };
+    }
+    if (clean === today) {
+        return {
+            status: "due_today",
+            label: `Arriving Today (${clean})`,
+            badgeCls: "text-bg-warning",
+            isDue: true,
+        };
+    }
+    return {
+        status: "upcoming",
+        label: `Expected ${clean}`,
+        badgeCls: "text-bg-light border text-secondary",
+        isDue: false,
+    };
+}
+
+function notifyDueDeliveries(incomingOrders) {
+    (incomingOrders || []).forEach((req) => {
+        const eta = getDeliveryEtaInfo(req.budget_request?.expected_delivery_date);
+        if (!eta.isDue) return;
+        if (state.notifiedDueOrderIds.has(req.id)) return;
+        state.notifiedDueOrderIds.add(req.id);
+        const poRef = req.budget_request?.order_reference ? ` · PO ${req.budget_request.order_reference}` : "";
+        const msg = eta.status === "overdue"
+            ? `Order ${req.request_code} (${req.item_name}${poRef}) is past its estimated delivery date (${req.budget_request.expected_delivery_date}).`
+            : `Order ${req.request_code} (${req.item_name}${poRef}) is estimated to arrive today!`;
+        showToast(msg, eta.status === "overdue" ? "error" : "info");
+    });
+}
+
+function syncOrderBucketsFromRequests(requests) {
+    if (state.statusFilter !== "all" || (state.searchQuery || "").trim() !== "") return;
+    state.readyOrders = (requests || []).filter((r) => r.status === "budget_approved");
+    state.incomingOrders = (requests || []).filter((r) => r.status === "ordered");
+    notifyDueDeliveries(state.incomingOrders);
+    if (state.activeView === "viewOrders") {
+        renderOrders();
+    } else {
+        updateOrdersTabCountsAndBanner();
+    }
+}
+
+function updateOrdersTabCountsAndBanner() {
+    const readyCountEl = document.getElementById("ordersReadyTabCount");
+    const incCountEl = document.getElementById("ordersIncomingTabCount");
+    if (readyCountEl) readyCountEl.textContent = String(state.readyOrders.length);
+    if (incCountEl) incCountEl.textContent = String(state.incomingOrders.length);
+
+    const dueOrders = state.incomingOrders.filter((r) =>
+        getDeliveryEtaInfo(r.budget_request?.expected_delivery_date).isDue
+    );
+    const dueSub = document.getElementById("kpiOrdersDueSub");
+    if (dueSub) {
+        dueSub.textContent = dueOrders.length
+            ? `${dueOrders.length} delivery date${dueOrders.length === 1 ? "" : "s"} arrived / overdue`
+            : "Actively placed — awaiting delivery";
+        dueSub.classList.toggle("text-warning-emphasis", dueOrders.length > 0);
+        dueSub.classList.toggle("fw-semibold", dueOrders.length > 0);
+    }
+
+    const banner = document.getElementById("ordersDueBanner");
+    const bannerText = document.getElementById("ordersDueBannerText");
+    if (banner && bannerText) {
+        if (dueOrders.length > 0) {
+            const codes = dueOrders.slice(0, 3).map((r) => `${r.request_code} (${r.item_name})`).join(", ");
+            const extra = dueOrders.length > 3 ? ` +${dueOrders.length - 3} more` : "";
+            bannerText.textContent = `${dueOrders.length} incoming order${dueOrders.length === 1 ? " has" : "s have"} reached the estimated delivery date: ${codes}${extra}.`;
+            banner.hidden = false;
+        } else {
+            banner.hidden = true;
+        }
+    }
 }
 
 function persistSupplyRequestsIfUnfiltered() {
@@ -203,8 +319,23 @@ function applyUpdatedPartsRequest(updatedReq, { prevStatus = null, isNew = false
         state.requests.unshift(updatedReq);
     }
 
+    // Keep Orders view buckets in sync immediately
+    state.readyOrders = state.readyOrders.filter((r) => String(r.id) !== String(updatedReq.id));
+    state.incomingOrders = state.incomingOrders.filter((r) => String(r.id) !== String(updatedReq.id));
+    if (updatedReq.status === "budget_approved") {
+        state.readyOrders.unshift(updatedReq);
+    } else if (updatedReq.status === "ordered") {
+        state.incomingOrders.unshift(updatedReq);
+        notifyDueDeliveries([updatedReq]);
+    }
+
     renderSupplyStats();
     renderRequests();
+    if (state.activeView === "viewOrders") {
+        renderOrders();
+    } else {
+        updateOrdersTabCountsAndBanner();
+    }
     persistSupplyRequestsIfUnfiltered();
 }
 
@@ -299,6 +430,9 @@ function switchView(viewId) {
     });
     if (viewId === "viewRequests") {
         loadRequests({ silent: state.requests.length > 0 });
+    } else if (viewId === "viewOrders") {
+        renderOrders();
+        loadOrders({ silent: state.readyOrders.length > 0 || state.incomingOrders.length > 0 });
     } else if (viewId === "viewInventory") {
         if (state.parts.length) renderPartsTable(getFilteredParts());
         else renderTableSkeleton("partsTableBody", 6, 4);
@@ -355,7 +489,10 @@ function renderRequests() {
     const listEl = document.getElementById("requestsList");
     if (!listEl) return;
     listEl.innerHTML = "";
-    if (!state.requests.length) {
+    const visibleRequests = state.requests.filter(
+        (req) => req.status !== "budget_approved" && req.status !== "ordered"
+    );
+    if (!visibleRequests.length) {
         listEl.innerHTML = `
             <div class="text-center text-muted py-5">
                 <i class="bi bi-inbox fs-2 d-block mb-2 opacity-50"></i>
@@ -365,7 +502,7 @@ function renderRequests() {
         return;
     }
 
-    state.requests.forEach((req) => {
+    visibleRequests.forEach((req) => {
         const st = REQ_STATUS_META[req.status] || { label: req.status, cls: "text-bg-secondary" };
         const wr = WARRANTY_META[req.warranty_status] || WARRANTY_META.none;
         const card = document.createElement("div");
@@ -501,6 +638,7 @@ async function loadRequests({ silent = false } = {}) {
         });
         state.stats = { ...state.stats, ...(res.stats || {}) };
         state.requests = res.requests || [];
+        syncOrderBucketsFromRequests(state.requests);
         renderSupplyStats();
         renderRequests();
         persistSupplyRequestsIfUnfiltered();
@@ -508,6 +646,188 @@ async function loadRequests({ silent = false } = {}) {
         if (!silent) showToast(err.message || "Unable to load requests.", "error");
     } finally {
         state.requestsInFlight = false;
+    }
+}
+
+function renderOrders() {
+    updateOrdersTabCountsAndBanner();
+    const listEl = document.getElementById("ordersList");
+    if (!listEl) return;
+
+    const isIncoming = state.ordersTab === "incoming";
+    const source = isIncoming ? state.incomingOrders : state.readyOrders;
+    const term = (state.ordersSearch || "").trim().toLowerCase();
+
+    let items = source.filter((req) => {
+        if (!term) return true;
+        const hay = [
+            req.request_code,
+            req.ticket_code,
+            req.item_name,
+            req.department_name,
+            req.requester_name,
+            req.budget_request?.budget_code,
+            req.budget_request?.order_reference,
+            req.budget_request?.expected_delivery_date,
+        ].filter(Boolean).join(" ").toLowerCase();
+        return hay.includes(term);
+    });
+
+    if (isIncoming) {
+        items = [...items].sort((a, b) => {
+            const etaA = getDeliveryEtaInfo(a.budget_request?.expected_delivery_date);
+            const etaB = getDeliveryEtaInfo(b.budget_request?.expected_delivery_date);
+            if (etaA.isDue !== etaB.isDue) return etaA.isDue ? -1 : 1;
+            const dA = a.budget_request?.expected_delivery_date || "9999-12-31";
+            const dB = b.budget_request?.expected_delivery_date || "9999-12-31";
+            return dA.localeCompare(dB);
+        });
+    }
+
+    listEl.innerHTML = "";
+    if (!items.length) {
+        listEl.innerHTML = `
+            <div class="text-center text-muted py-5">
+                <i class="bi ${isIncoming ? "bi-truck" : "bi-bag-check"} fs-2 d-block mb-2 opacity-50"></i>
+                <div class="small fw-semibold">${
+                    term
+                        ? "No orders match your search."
+                        : isIncoming
+                            ? "No incoming orders right now."
+                            : "No budget-approved requests waiting to be ordered."
+                }</div>
+            </div>
+        `;
+        return;
+    }
+
+    items.forEach((req) => {
+        const br = req.budget_request || {};
+        const eta = isIncoming ? getDeliveryEtaInfo(br.expected_delivery_date) : null;
+
+        const card = document.createElement("div");
+        card.className = isIncoming && eta?.isDue
+            ? "border border-warning rounded-3 p-3 bg-warning-subtle bg-opacity-10"
+            : "border rounded-3 p-3 bg-white";
+        card.style.cursor = "pointer";
+        card.title = "Click to inspect full order and request details";
+        card.addEventListener("click", () => openRequestDetailModal(req));
+
+        const top = document.createElement("div");
+        top.className = "d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2";
+
+        const left = document.createElement("div");
+        left.className = "d-flex flex-wrap align-items-center gap-2";
+
+        const codeSpan = document.createElement("strong");
+        codeSpan.className = "text-primary";
+        codeSpan.textContent = req.is_direct_request
+            ? `${req.request_code} · Direct Stock`
+            : `${req.request_code} · ${req.ticket_code}`;
+        left.appendChild(codeSpan);
+
+        const typeBadge = document.createElement("span");
+        typeBadge.className = "badge rounded-pill text-bg-light border";
+        typeBadge.textContent = req.request_type === "asset_replacement"
+            ? (req.is_direct_request ? "Campus Asset" : "Asset Replacement")
+            : "Spare Part";
+        left.appendChild(typeBadge);
+
+        if (isIncoming && eta) {
+            const etaBadge = document.createElement("span");
+            etaBadge.className = `badge rounded-pill ${eta.badgeCls}`;
+            etaBadge.innerHTML = `<i class="bi ${eta.isDue ? "bi-bell-fill" : "bi-calendar-event"} me-1"></i>`;
+            etaBadge.appendChild(document.createTextNode(eta.label));
+            left.appendChild(etaBadge);
+        } else {
+            const readyBadge = document.createElement("span");
+            readyBadge.className = "badge rounded-pill text-bg-primary";
+            readyBadge.textContent = "Budget Approved — Ready to Order";
+            left.appendChild(readyBadge);
+        }
+
+        top.appendChild(left);
+
+        const body = document.createElement("div");
+        body.className = "small text-dark";
+
+        const itemLine = document.createElement("div");
+        itemLine.className = "fw-semibold";
+        itemLine.textContent = req.is_direct_request
+            ? `${req.quantity}x ${req.item_name} — ${req.department_name || "Supply Office Stockroom"}`
+            : `${req.quantity}x ${req.item_name} — ${req.ticket_asset} (${req.ticket_building} · ${req.ticket_room})`;
+        body.appendChild(itemLine);
+
+        if (br.budget_code || br.order_reference) {
+            const metaLine = document.createElement("div");
+            metaLine.className = "mt-2 p-2 bg-light rounded border small text-muted";
+            const parts = [];
+            if (br.budget_code) parts.push(br.budget_code);
+            if (br.department_name) parts.push(br.department_name);
+            if (br.approved_amount !== null && br.approved_amount !== undefined) {
+                parts.push(`Approved: ${fmtCurrency(br.approved_amount)}`);
+            } else if (br.estimated_cost !== null && br.estimated_cost !== undefined) {
+                parts.push(`Est: ${fmtCurrency(br.estimated_cost)}`);
+            }
+            if (br.order_reference) parts.push(`PO / Ref: ${br.order_reference}`);
+            if (br.expected_delivery_date) parts.push(`ETA: ${br.expected_delivery_date}`);
+            metaLine.textContent = parts.join(" · ");
+            body.appendChild(metaLine);
+        }
+
+        const footer = document.createElement("div");
+        footer.className = "d-flex justify-content-end gap-2 mt-3 pt-2 border-top";
+        if (isIncoming) {
+            const btnArrive = document.createElement("button");
+            btnArrive.type = "button";
+            btnArrive.className = eta?.isDue ? "btn btn-sm btn-warning fw-semibold" : "btn btn-sm btn-primary fw-semibold";
+            btnArrive.innerHTML = `<i class="bi bi-truck me-1"></i> Mark Arrived`;
+            btnArrive.onclick = (e) => { e.stopPropagation(); openArriveModal(req); };
+            footer.appendChild(btnArrive);
+        } else {
+            const btnOrder = document.createElement("button");
+            btnOrder.type = "button";
+            btnOrder.className = "btn btn-sm btn-primary fw-semibold";
+            btnOrder.innerHTML = `<i class="bi bi-bag-check me-1"></i> Place Order`;
+            btnOrder.onclick = (e) => { e.stopPropagation(); openPlaceOrderModal(req); };
+            footer.appendChild(btnOrder);
+        }
+
+        card.append(top, body, footer);
+        listEl.appendChild(card);
+    });
+}
+
+async function loadOrders({ silent = false } = {}) {
+    if (state.ordersInFlight && silent) return;
+    state.ordersInFlight = true;
+    const listEl = document.getElementById("ordersList");
+    if (!silent && listEl && !state.readyOrders.length && !state.incomingOrders.length) {
+        listEl.innerHTML = [1, 2, 3].map(() => `
+            <div class="border rounded-3 p-3 bg-white placeholder-glow">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="placeholder col-4 rounded"></span>
+                    <span class="placeholder col-2 rounded"></span>
+                </div>
+                <span class="placeholder col-7 rounded d-block"></span>
+            </div>
+        `).join("");
+    }
+    try {
+        const [readyRes, incRes] = await Promise.all([
+            supplyService.getDashboard(state.session.accessToken, { status: "budget_approved" }),
+            supplyService.getDashboard(state.session.accessToken, { status: "ordered" }),
+        ]);
+        state.stats = { ...state.stats, ...(incRes.stats || readyRes.stats || {}) };
+        state.readyOrders = readyRes.requests || [];
+        state.incomingOrders = incRes.requests || [];
+        notifyDueDeliveries(state.incomingOrders);
+        renderSupplyStats();
+        renderOrders();
+    } catch (err) {
+        if (!silent) showToast(err.message || "Unable to load orders.", "error");
+    } finally {
+        state.ordersInFlight = false;
     }
 }
 
@@ -568,6 +888,10 @@ function renderTransactionsTable(txs) {
 async function loadInventory({ silent = false } = {}) {
     if (state.inventoryInFlight && silent) return;
     state.inventoryInFlight = true;
+    if (!silent && !state.parts.length) {
+        renderTableSkeleton("partsTableBody", 6, 5);
+        renderTableSkeleton("transactionsTableBody", 6, 4);
+    }
     try {
         const [parts, txs] = await Promise.all([
             supplyService.listParts(state.session.accessToken, {
@@ -634,6 +958,9 @@ function renderAssetsTable(assets) {
 async function loadAssets({ silent = false } = {}) {
     if (state.assetsInFlight && silent) return;
     state.assetsInFlight = true;
+    if (!silent && !state.assets.length) {
+        renderTableSkeleton("assetsTableBody", 7, 5);
+    }
     try {
         const assets = await supplyService.listAssets(state.session.accessToken, {
             warrantyStatus: state.assetWarranty || null,
@@ -1134,6 +1461,30 @@ function initHandlers() {
             });
             loadRequests();
         });
+    });
+
+    document.querySelectorAll(".orders-tab-pill").forEach((pill) => {
+        pill.addEventListener("click", () => {
+            state.ordersTab = pill.getAttribute("data-orders-tab") || "ready";
+            document.querySelectorAll(".orders-tab-pill").forEach((p) => {
+                p.classList.toggle("active", p === pill);
+            });
+            renderOrders();
+        });
+    });
+
+    document.getElementById("btnViewDueOrders")?.addEventListener("click", () => {
+        state.ordersTab = "incoming";
+        document.querySelectorAll(".orders-tab-pill").forEach((p) => {
+            p.classList.toggle("active", p.getAttribute("data-orders-tab") === "incoming");
+        });
+        renderOrders();
+    });
+
+    let tOrders;
+    document.getElementById("ordersSearchInput")?.addEventListener("input", (e) => {
+        clearTimeout(tOrders);
+        tOrders = setTimeout(() => { state.ordersSearch = e.target.value; renderOrders(); }, 180);
     });
 
     let t1;
@@ -1794,6 +2145,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         state.assets = cached.assets || [];
         state.transactions = cached.transactions || [];
         populateCatalogSelects();
+        syncOrderBucketsFromRequests(state.requests);
         renderSupplyStats();
         renderRequests();
     } else {
@@ -1822,6 +2174,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const refresh = () => {
         if (document.visibilityState !== "visible") return;
         if (state.activeView === "viewRequests") loadRequests({ silent: true });
+        else if (state.activeView === "viewOrders") loadOrders({ silent: true });
         else if (state.activeView === "viewInventory") loadInventory({ silent: true });
         else if (state.activeView === "viewAssets") loadAssets({ silent: true });
     };

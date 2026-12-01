@@ -15,11 +15,13 @@ import {
     getInitials,
     hideFeedback,
     onLiveSync,
+    renderStatSkeletons,
+    renderTableSkeleton,
     safeMediaUrl,
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261125a";
+} from "../core/ui.js?v=20261201e";
 import { adminService } from "../services/admin.service.js";
 import { authService } from "../services/auth.service.js";
 
@@ -368,7 +370,17 @@ function renderCharts(data) {
     }
 }
 
-async function loadAnalytics() {
+async function loadAnalytics({ silent = false } = {}) {
+    if (!silent) {
+        renderStatSkeletons([
+            "kpiTotalTickets",
+            "kpiOpenTickets",
+            "kpiResolvedTickets",
+            "kpiAvgRating",
+            "kpiActiveTechs",
+            "kpiNotifSuccess",
+        ]);
+    }
     try {
         const res = await adminService.getAnalytics(state.session.accessToken);
         const k = res.kpis || {};
@@ -397,8 +409,9 @@ async function loadAnalytics() {
 
 // ── 2. Categories & Shared Selectors ────────────────────────────────────────
 
-async function loadCategories() {
+async function loadCategories({ silent = false } = {}) {
     const tbody = document.getElementById("adminCategoriesBody");
+    if (!silent) renderTableSkeleton(tbody, { rows: 5, cols: 4 });
     try {
         const cats = await adminService.listCategories(state.session.accessToken);
         state.categories = cats;
@@ -497,9 +510,10 @@ function openCategoryModal(cat = null) {
     bootstrap.Modal.getOrCreateInstance(document.getElementById("categoryModal")).show();
 }
 
-async function loadDepartments() {
+async function loadDepartments({ silent = false } = {}) {
     const tbody = document.getElementById("adminDepartmentsBody");
     if (!tbody) return;
+    if (!silent) renderTableSkeleton(tbody, { rows: 4, cols: 5 });
     try {
         const depts = await adminService.listDepartments(state.session.accessToken);
         tbody.innerHTML = "";
@@ -558,8 +572,9 @@ function openDepartmentModal(dept = null) {
 
 // ── 3. All Tickets & Manual Override ────────────────────────────────────────
 
-async function loadTickets() {
+async function loadTickets({ silent = false } = {}) {
     const tbody = document.getElementById("adminTicketsBody");
+    if (!silent) renderTableSkeleton(tbody, { rows: 6, cols: 7 });
     try {
         const tickets = await adminService.listTickets(state.session.accessToken, {
             status: state.ticketStatus,
@@ -704,9 +719,13 @@ function populateAdminTicketModal(detail) {
 
 // ── 4. Maintenance Personnel & Invitations ──────────────────────────────────
 
-async function loadMaintenanceAndInvites() {
+async function loadMaintenanceAndInvites({ silent = false } = {}) {
     const maintBody = document.getElementById("adminMaintBody");
     const invBody = document.getElementById("adminInvitesBody");
+    if (!silent) {
+        renderTableSkeleton(maintBody, { rows: 4, cols: 6 });
+        renderTableSkeleton(invBody, { rows: 3, cols: 5 });
+    }
     try {
         const [staff, invites] = await Promise.all([
             adminService.listMaintenance(state.session.accessToken, { search: state.unifiedUserSearch }),
@@ -869,10 +888,14 @@ const OFFICE_ROLE_LABELS = {
     budget_office: "Budget Office",
 };
 
-async function loadOfficesAndInvites() {
+async function loadOfficesAndInvites({ silent = false } = {}) {
     const staffBody = document.getElementById("adminOfficesBody");
     const invBody = document.getElementById("adminOfficeInvitesBody");
     if (!staffBody || !invBody) return;
+    if (!silent) {
+        renderTableSkeleton(staffBody, { rows: 4, cols: 6 });
+        renderTableSkeleton(invBody, { rows: 3, cols: 5 });
+    }
     const roleFilter = ["supply_office", "budget_office"].includes(state.userRoleFilter)
         ? state.userRoleFilter
         : null;
@@ -1043,18 +1066,19 @@ function syncUsersFilterUi() {
     if (btnInvite) btnInvite.hidden = f === "users";
 }
 
-async function loadUnifiedUsers() {
+async function loadUnifiedUsers({ silent = false } = {}) {
     syncUsersFilterUi();
     const f = state.userRoleFilter;
     const tasks = [];
-    if (f === "all" || f === "users") tasks.push(loadUsers());
-    if (f === "all" || f === "maintenance") tasks.push(loadMaintenanceAndInvites());
-    if (f === "all" || f === "supply_office" || f === "budget_office") tasks.push(loadOfficesAndInvites());
+    if (f === "all" || f === "users") tasks.push(loadUsers({ silent }));
+    if (f === "all" || f === "maintenance") tasks.push(loadMaintenanceAndInvites({ silent }));
+    if (f === "all" || f === "supply_office" || f === "budget_office") tasks.push(loadOfficesAndInvites({ silent }));
     await Promise.all(tasks);
 }
 
-async function loadUsers() {
+async function loadUsers({ silent = false } = {}) {
     const tbody = document.getElementById("adminUsersBody");
+    if (!silent) renderTableSkeleton(tbody, { rows: 5, cols: 5 });
     try {
         const users = await adminService.listUsers(state.session.accessToken, {
             search: state.unifiedUserSearch,
@@ -1124,9 +1148,10 @@ async function loadUsers() {
 
 // ── 6. Notification & Audit Logs ────────────────────────────────────────────
 
-async function loadLogs() {
+async function loadLogs({ silent = false } = {}) {
     if (state.logTab === "notifications") {
         const tbody = document.getElementById("adminNotifLogsBody");
+        if (!silent) renderTableSkeleton(tbody, { rows: 5, cols: 6 });
         const channel = document.getElementById("logChannelFilter")?.value || "";
         const status = document.getElementById("logStatusFilter")?.value || "";
         try {
@@ -1199,6 +1224,7 @@ async function loadLogs() {
     }
 
     const tbody = document.getElementById("adminAuditLogsBody");
+    if (!silent) renderTableSkeleton(tbody, { rows: 5, cols: 5 });
     const actorRole = document.getElementById("auditRoleFilter")?.value || "";
     const entityType = document.getElementById("auditEntityFilter")?.value || "";
     try {
@@ -1576,14 +1602,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     await Promise.all([verifyProfilePromise, loadCategories(), loadAnalytics()]);
 
     const refreshActiveView = () => {
-        if (state.activeView === "viewOverview") loadAnalytics();
-        else if (state.activeView === "viewTickets") loadTickets();
-        else if (state.activeView === "viewUsers") loadUnifiedUsers();
+        if (state.activeView === "viewOverview") loadAnalytics({ silent: true });
+        else if (state.activeView === "viewTickets") loadTickets({ silent: true });
+        else if (state.activeView === "viewUsers") loadUnifiedUsers({ silent: true });
         else if (state.activeView === "viewCategories") {
-            loadCategories();
-            loadDepartments();
+            loadCategories({ silent: true });
+            loadDepartments({ silent: true });
         }
-        else if (state.activeView === "viewLogs") loadLogs();
+        else if (state.activeView === "viewLogs") loadLogs({ silent: true });
     };
     const syncLive = () => {
         if (document.visibilityState !== "visible") return;

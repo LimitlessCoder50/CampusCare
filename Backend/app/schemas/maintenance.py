@@ -67,6 +67,23 @@ class MaintenanceQueueResponse(BaseModel):
     declined_requests: list[ReadyToClaimItem] = Field(default_factory=list)
 
 
+class MaintenanceAlertItem(BaseModel):
+    """In-app notification item for maintenance personnel."""
+
+    id: str
+    ticket_id: str
+    ticket_code: str
+    asset: str
+    building: str
+    room: str
+    category: Literal["ticket", "reopened", "supply", "admin"]
+    title: str
+    message: str
+    action_required: bool = False
+    action_label: str | None = None
+    created_at: str
+
+
 class MaintenanceStatusUpdateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 

@@ -16,13 +16,15 @@ import {
     getInitials,
     hideFeedback,
     onLiveSync,
+    renderListSkeleton,
+    renderStatSkeletons,
     safeMediaUrl,
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261125a";
+} from "../core/ui.js?v=20261201e";
 import { authService } from "../services/auth.service.js";
-import { maintenanceService } from "../services/maintenance.service.js?v=20261130b";
+import { maintenanceService } from "../services/maintenance.service.js?v=20261201c";
 
 const STATUS_LABELS = {
     pending: "Pending",
@@ -39,16 +41,14 @@ const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
 const state = {
     session: null,
     activeView: "viewQueue",
-    scope: "all",
-    statusFilter: "all",
     searchQuery: "",
     myWorkStatusFilter: "all",
     myWorkSearch: "",
-    reopenedFilter: "active",
-    reopenedSearch: "",
+    alertFilter: "all",
     queueTickets: [],
     myWorkTickets: [],
-    reopenedTickets: [],
+    alerts: [],
+    readAlertIds: new Set(),
     lastStats: {
         available_queue: 0,
         my_in_progress: 0,
@@ -58,7 +58,7 @@ const state = {
     },
     queueInFlight: false,
     myWorkInFlight: false,
-    reopenedInFlight: false,
+    alertsInFlight: false,
     activeTicket: null,
     selectedProofFile: null,
     proofPreviewUrl: null,
@@ -134,9 +134,24 @@ function renderProfileUi(profile) {
         : "Not set (Gmail SMTP Fallback Active)";
 
     const specs = profile.specialties || [];
-    document.getElementById("profileSpecialties").textContent = specs.length
-        ? specs.map((s) => s.name).join(", ")
-        : "None assigned";
+    const profileSpecsEl = document.getElementById("profileSpecialties");
+    if (profileSpecsEl) {
+        profileSpecsEl.innerHTML = "";
+        if (specs.length) {
+            specs.forEach((s) => {
+                const badge = document.createElement("span");
+                badge.className = "specialty-badge";
+                badge.innerHTML = `<i class="bi bi-wrench"></i>`;
+                badge.appendChild(document.createTextNode(` ${s.name}`));
+                profileSpecsEl.appendChild(badge);
+            });
+        } else {
+            const empty = document.createElement("span");
+            empty.className = "text-muted small";
+            empty.textContent = "None assigned";
+            profileSpecsEl.appendChild(empty);
+        }
+    }
 
     const phoneInput = document.getElementById("maintPhoneInput");
     const deptInput = document.getElementById("maintDepartmentInput");
@@ -172,15 +187,9 @@ function switchView(viewId) {
         loadQueue();
     } else if (viewId === "viewMyWork") {
         loadMyWork();
-    } else if (viewId === "viewReopened") {
-        loadReopenedWork();
+    } else if (viewId === "viewAlerts") {
+        loadAlerts();
     }
-}
-
-function syncScopePills() {
-    document.querySelectorAll(".scope-pill").forEach((pill) => {
-        pill.classList.toggle("active", pill.getAttribute("data-scope") === state.scope);
-    });
 }
 
 function createQueueRow(ticket) {
@@ -324,19 +333,13 @@ function renderQueueStats(s) {
         myHeaderChip.textContent = `${myActiveTotal} active`;
         myHeaderChip.classList.toggle("has-active", myActiveTotal > 0);
     }
-
-    const reopenedTotal = state.lastStats.reopened_count;
-    ["sidebarReopenedBadge", "mobileReopenedBadge"].forEach((id) => {
-        const badgeEl = document.getElementById(id);
-        if (!badgeEl) return;
-        badgeEl.textContent = String(reopenedTotal);
-        badgeEl.hidden = reopenedTotal <= 0;
+    const myWorkBadgeText = myActiveTotal > 99 ? "99+" : String(myActiveTotal);
+    ["sidebarMyWorkBadge", "mobileMyWorkBadge"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = myWorkBadgeText;
+        el.hidden = myActiveTotal <= 0;
     });
-    const headerChip = document.getElementById("reopenedHeaderCount");
-    if (headerChip) {
-        headerChip.textContent = `${reopenedTotal} active`;
-        headerChip.classList.toggle("has-active", reopenedTotal > 0);
-    }
 }
 
 function renderQueueRows(tickets) {
@@ -348,9 +351,9 @@ function renderQueueRows(tickets) {
     if (!tickets.length) {
         const msg = state.isAvailable === false
             ? "You are currently Off Duty. New queued tickets will appear here once you are back On Duty."
-            : state.scope === "available"
-                ? "No unclaimed tickets in your assigned specialties right now."
-                : "No matching tickets found for this filter.";
+            : state.searchQuery.trim()
+                ? "No unclaimed or unacknowledged tickets match your search."
+                : "No unclaimed or unacknowledged tickets in your assigned specialties right now.";
         renderEmptyQueue(listEl, msg);
         countEl.textContent = "Showing 0 tickets";
         return;
@@ -380,6 +383,9 @@ async function loadMyWork({ silent = false } = {}) {
     if (state.myWorkInFlight) return;
     state.myWorkInFlight = true;
     const listEl = document.getElementById("myWorkList");
+    if (!silent) {
+        renderListSkeleton(listEl, { rows: 4, variant: "row" });
+    }
     try {
         const res = await maintenanceService.getQueue(state.session.accessToken, {
             scope: "mine",
@@ -400,164 +406,180 @@ async function loadMyWork({ silent = false } = {}) {
     }
 }
 
-function createReopenedCard(ticket) {
-    const card = document.createElement("article");
-    card.className = "reopened-card";
-    card.setAttribute("role", "listitem");
-
-    const top = document.createElement("div");
-    top.className = "reopened-card-top";
-
-    const codeGroup = document.createElement("div");
-    codeGroup.className = "reopened-code-group";
-
-    const code = document.createElement("span");
-    code.className = "ticket-id";
-    code.textContent = ticket.ticket_code;
-
-    const cat = document.createElement("span");
-    cat.className = "reopened-cat-chip";
-    cat.textContent = ticket.category_name;
-
-    codeGroup.append(code, cat);
-    if (ticket.reopened_at) {
-        const ts = document.createElement("span");
-        ts.className = "reopened-time-meta";
-        ts.textContent = `Reopened ${formatDateTime(ticket.reopened_at)}`;
-        codeGroup.appendChild(ts);
-    }
-
-    top.append(codeGroup, makeStatusBadge(ticket.status, ticket.is_reopened));
-
-    const title = document.createElement("div");
-    title.className = "reopened-card-title";
-    title.textContent = ticket.asset;
-
-    const meta = document.createElement("div");
-    meta.className = "reopened-card-meta";
-    const assigneeNote = ticket.assigned_to_name ? ` · Assigned: ${ticket.assigned_to_name}` : " · Unclaimed";
-    meta.textContent = `${ticket.building} · ${ticket.room}${assigneeNote}`;
-
-    const quote = document.createElement("div");
-    quote.className = "reopened-reason-quote";
-    const quoteLabel = document.createElement("div");
-    quoteLabel.className = "reopened-reason-label";
-    quoteLabel.textContent = "Reporter's Reason for Reopening";
-    const quoteText = document.createElement("div");
-    quoteText.className = "reopened-reason-text";
-    quoteText.textContent = ticket.reopen_reason || "Reopened by reporter.";
-    quote.append(quoteLabel, quoteText);
-
-    const footer = document.createElement("div");
-    footer.className = "reopened-card-footer";
-
-    const updated = document.createElement("span");
-    updated.className = "reopened-time-meta";
-    updated.textContent = `Last updated ${formatDateTime(ticket.updated_at)}`;
-
-    const actionWrap = document.createElement("div");
-    const readyClaim = !ticket.can_claim
-        ? state.readyToClaim.find((item) => item.ticket_id === ticket.id)
-        : null;
-    if (ticket.can_claim) {
-        const claimBtn = document.createElement("button");
-        claimBtn.type = "button";
-        claimBtn.className = "btn-queue-claim";
-        const isPreAssigned = Boolean(ticket.assigned_to && ticket.is_claimed_by_me);
-        const icon = document.createElement("i");
-        icon.className = "bi bi-check2-circle";
-        const label = document.createElement("span");
-        label.textContent = isPreAssigned ? "Acknowledge & Rework" : "Claim & Rework";
-        claimBtn.append(icon, document.createTextNode(" "), label);
-        claimBtn.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            await handleClaim(ticket.id, claimBtn);
-        });
-        actionWrap.appendChild(claimBtn);
-    } else if (readyClaim) {
-        const claimedBtn = document.createElement("button");
-        claimedBtn.type = "button";
-        claimedBtn.className = "btn-queue-claim";
-        const icon = document.createElement("i");
-        icon.className = "bi bi-check2-circle";
-        const label = document.createElement("span");
-        label.textContent = "Claimed";
-        claimedBtn.append(icon, document.createTextNode(" "), label);
-        claimedBtn.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            await handleConfirmPartsClaim(readyClaim.id, claimedBtn, { buttonLabel: "Claimed" });
-        });
-        actionWrap.appendChild(claimedBtn);
-    } else {
-        const viewBtn = document.createElement("button");
-        viewBtn.type = "button";
-        viewBtn.className = "btn-queue-view";
-        viewBtn.textContent = ticket.is_claimed_by_me && ["in_progress", "on_hold"].includes(ticket.status)
-            ? "Update Repair"
-            : "View Details";
-        viewBtn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            openTicketModal(ticket.id);
-        });
-        actionWrap.appendChild(viewBtn);
-    }
-
-    footer.append(updated, actionWrap);
-    card.append(top, title, meta, quote, footer);
-    card.addEventListener("click", () => openTicketModal(ticket.id));
-    return card;
+function readAlertsStorageKey() {
+    const uid = state.session?.profile?.id || "anon";
+    return `cc_maint_read_alerts_${uid}`;
 }
 
-function renderReopenedCards(tickets) {
-    const listEl = document.getElementById("reopenedCardsList");
-    const countEl = document.getElementById("reopenedShowingCount");
-    if (!listEl || !countEl) return;
+function loadReadAlertIds() {
+    try {
+        const raw = localStorage.getItem(readAlertsStorageKey());
+        const arr = raw ? JSON.parse(raw) : [];
+        state.readAlertIds = new Set(Array.isArray(arr) ? arr.map(String) : []);
+    } catch (_) {
+        state.readAlertIds = new Set();
+    }
+}
+
+function saveReadAlertIds() {
+    try {
+        const latest = Array.from(state.readAlertIds).slice(-300);
+        localStorage.setItem(readAlertsStorageKey(), JSON.stringify(latest));
+    } catch (_) {
+        // Ignore storage quota issues cleanly
+    }
+}
+
+function updateAlertBadges() {
+    const unreadCount = state.alerts.filter((a) => !state.readAlertIds.has(String(a.id))).length;
+    const text = unreadCount > 99 ? "99+" : String(unreadCount);
+    ["sidebarAlertsBadge", "mobileAlertsBadge"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.hidden = unreadCount === 0;
+        el.textContent = text;
+    });
+}
+
+function markAlertRead(alertId) {
+    const key = String(alertId);
+    if (!state.readAlertIds.has(key)) {
+        state.readAlertIds.add(key);
+        saveReadAlertIds();
+    }
+    updateAlertBadges();
+    renderAlerts();
+}
+
+function markAllAlertsRead() {
+    state.alerts.forEach((a) => state.readAlertIds.add(String(a.id)));
+    saveReadAlertIds();
+    updateAlertBadges();
+    renderAlerts();
+    showToast("All alerts marked as read.", "success");
+}
+
+function alertVisualMeta(item) {
+    if (item.category === "reopened") return { cls: "reopened", icon: "bi-arrow-counterclockwise" };
+    if (item.category === "supply") return { cls: "supply", icon: "bi-box-seam" };
+    if (item.category === "admin") return { cls: "admin", icon: "bi-shield-check" };
+    return { cls: "ticket", icon: "bi-wrench-adjustable" };
+}
+
+function renderAlerts() {
+    const listEl = document.getElementById("alertsList");
+    const countEl = document.getElementById("alertsShowingCount");
+    if (!listEl) return;
+
+    let filtered = state.alerts;
+    if (state.alertFilter === "unread") {
+        filtered = state.alerts.filter((a) => !state.readAlertIds.has(String(a.id)));
+    } else if (state.alertFilter === "action") {
+        filtered = state.alerts.filter((a) => Boolean(a.action_required));
+    }
 
     listEl.innerHTML = "";
-    if (!tickets.length) {
-        const wrap = document.createElement("div");
-        wrap.className = "dash-card";
-        renderEmptyQueue(
-            wrap,
-            state.reopenedFilter === "active"
-                ? "No reopened tickets requiring attention right now."
-                : "No reopened tickets match this filter."
-        );
-        listEl.appendChild(wrap);
-        countEl.textContent = "Showing 0 reopened tickets";
+    if (!filtered.length) {
+        const empty = document.createElement("div");
+        empty.className = "tickets-empty";
+        empty.innerHTML = `<div class="tickets-empty-icon"><i class="bi bi-bell-slash"></i></div>`;
+        const p = document.createElement("p");
+        p.className = "text-muted small mb-0";
+        p.textContent = state.alerts.length === 0
+            ? "No notifications or alerts yet."
+            : "No alerts match this filter.";
+        empty.appendChild(p);
+        listEl.appendChild(empty);
+        if (countEl) countEl.textContent = "Showing 0 alerts";
         return;
     }
 
-    tickets.forEach((t) => listEl.appendChild(createReopenedCard(t)));
-    countEl.textContent = `Showing ${tickets.length} reopened ticket${tickets.length === 1 ? "" : "s"}`;
+    filtered.forEach((item) => {
+        const isUnread = !state.readAlertIds.has(String(item.id));
+        const card = document.createElement("div");
+        card.className = isUnread ? "alert-card unread" : "alert-card";
+        card.setAttribute("role", "listitem");
+
+        const meta = alertVisualMeta(item);
+        const iconWrap = document.createElement("div");
+        iconWrap.className = `alert-icon-circle ${meta.cls}`;
+        iconWrap.innerHTML = `<i class="bi ${meta.icon}"></i>`;
+
+        const body = document.createElement("div");
+        body.className = "alert-card-body";
+
+        const top = document.createElement("div");
+        top.className = "alert-card-top";
+
+        const titleWrap = document.createElement("div");
+        titleWrap.className = "d-flex align-items-center gap-2 flex-wrap";
+        const titleEl = document.createElement("span");
+        titleEl.className = "alert-card-title";
+        titleEl.textContent = item.title;
+        titleWrap.appendChild(titleEl);
+
+        if (item.action_required) {
+            const pill = document.createElement("span");
+            pill.className = "alert-action-pill";
+            pill.textContent = item.action_label || "Action Needed";
+            titleWrap.appendChild(pill);
+        }
+
+        const timeEl = document.createElement("span");
+        timeEl.className = "alert-card-time";
+        timeEl.textContent = formatDateTime(item.created_at);
+        top.append(titleWrap, timeEl);
+
+        const sub = document.createElement("div");
+        sub.className = "small fw-semibold mb-1";
+        sub.style.color = "var(--dash-maroon)";
+        sub.textContent = `${item.ticket_code} — ${item.asset} (${item.building} · ${item.room})`;
+
+        const msg = document.createElement("div");
+        msg.className = "small text-muted";
+        msg.textContent = item.message;
+
+        body.append(top, sub, msg);
+        card.append(iconWrap, body);
+
+        if (isUnread) {
+            const dot = document.createElement("span");
+            dot.className = "alert-unread-dot";
+            dot.setAttribute("title", "Unread");
+            card.appendChild(dot);
+        }
+
+        card.addEventListener("click", () => {
+            markAlertRead(item.id);
+            openTicketModal(item.ticket_id);
+        });
+
+        listEl.appendChild(card);
+    });
+
+    if (countEl) {
+        countEl.textContent = `Showing ${filtered.length} alert${filtered.length === 1 ? "" : "s"}`;
+    }
 }
 
-async function loadReopenedWork({ silent = false } = {}) {
-    if (state.reopenedInFlight) return;
-    state.reopenedInFlight = true;
-    const listEl = document.getElementById("reopenedCardsList");
+async function loadAlerts({ silent = false } = {}) {
+    if (state.alertsInFlight) return;
+    state.alertsInFlight = true;
+    if (!silent) {
+        renderListSkeleton(document.getElementById("alertsList"), { rows: 4, variant: "alert" });
+    }
     try {
-        const statusParam = state.reopenedFilter === "active" ? null : state.reopenedFilter;
-        const res = await maintenanceService.getQueue(state.session.accessToken, {
-            scope: "reopened",
-            status: statusParam,
-            search: state.reopenedSearch,
-        });
-        renderQueueStats(res.stats || {});
-        syncReadyToClaim(res.ready_to_claim || []);
-        syncDeclinedRequests(res.declined_requests || []);
-        state.reopenedTickets = res.tickets || [];
-        renderReopenedCards(state.reopenedTickets);
+        const items = await maintenanceService.listAlerts(state.session.accessToken, 50);
+        state.alerts = Array.isArray(items) ? items : [];
+        updateAlertBadges();
+        renderAlerts();
     } catch (err) {
-        if (!silent && listEl) {
-            listEl.innerHTML = "";
-            const wrap = document.createElement("div");
-            wrap.className = "dash-card";
-            renderEmptyQueue(wrap, err.message || "Unable to load reopened tickets.");
-            listEl.appendChild(wrap);
+        if (!silent) {
+            const listEl = document.getElementById("alertsList");
+            if (listEl) renderEmptyQueue(listEl, err.message || "Unable to load alerts.");
         }
     } finally {
-        state.reopenedInFlight = false;
+        state.alertsInFlight = false;
     }
 }
 
@@ -565,38 +587,35 @@ function applyTicketToQueue(updated, { oldStatus = null, wasClaimable = false } 
     if (!updated?.id) return;
     const stats = { ...state.lastStats };
     if (oldStatus) {
-        if (oldStatus === "pending" && wasClaimable && stats.available_queue > 0) stats.available_queue -= 1;
+        const wasMyReopened = Boolean(updated.is_reopened && updated.is_claimed_by_me && oldStatus === "pending");
+        if (oldStatus === "pending" && wasClaimable && !wasMyReopened && stats.available_queue > 0) stats.available_queue -= 1;
         else if (oldStatus === "in_progress" && stats.my_in_progress > 0) stats.my_in_progress -= 1;
         else if (oldStatus === "on_hold" && stats.my_on_hold > 0) stats.my_on_hold -= 1;
         else if ((oldStatus === "resolved" || oldStatus === "closed") && stats.my_resolved > 0) stats.my_resolved -= 1;
-        if (updated.is_reopened && ["pending", "in_progress", "on_hold"].includes(oldStatus) && stats.reopened_count > 0) {
-            stats.reopened_count -= 1;
-        }
     }
-    if (updated.status === "pending" && updated.can_claim) stats.available_queue += 1;
+    const isMyReopenedPending = Boolean(updated.is_reopened && updated.is_claimed_by_me && updated.status === "pending");
+    if (updated.status === "pending" && updated.can_claim && !isMyReopenedPending) stats.available_queue += 1;
     else if (updated.status === "in_progress") stats.my_in_progress += 1;
     else if (updated.status === "on_hold") stats.my_on_hold += 1;
     else if (updated.status === "resolved" || updated.status === "closed") stats.my_resolved += 1;
-    if (updated.is_reopened && ["pending", "in_progress", "on_hold"].includes(updated.status)) {
-        stats.reopened_count += 1;
-    }
     renderQueueStats(stats);
 
-    const idx = state.queueTickets.findIndex((t) => t.id === updated.id);
-    if (idx >= 0) {
-        state.queueTickets[idx] = { ...state.queueTickets[idx], ...updated };
+    // Ticket Queue only displays unacknowledged/unclaimed tickets (excluding reopened tickets already in My Claimed Work)
+    const staysInQueue = updated.status === "pending" && updated.can_claim && !isMyReopenedPending;
+    if (staysInQueue) {
+        const idx = state.queueTickets.findIndex((t) => t.id === updated.id);
+        if (idx >= 0) {
+            state.queueTickets[idx] = { ...state.queueTickets[idx], ...updated };
+        } else {
+            state.queueTickets.unshift(updated);
+        }
     } else {
-        state.queueTickets.unshift(updated);
+        state.queueTickets = state.queueTickets.filter((t) => t.id !== updated.id);
     }
+    renderQueueRows(state.queueTickets);
 
-    const filtered = state.queueTickets.filter((t) => {
-        if (state.scope === "available" && !t.can_claim) return false;
-        if (state.statusFilter !== "all" && t.status !== state.statusFilter) return false;
-        return true;
-    });
-    renderQueueRows(filtered);
-
-    if (updated.is_claimed_by_me && updated.status !== "pending") {
+    // My Claimed Work displays all claimed/acknowledged tickets plus reopened tickets assigned to me
+    if (updated.is_claimed_by_me && (updated.status !== "pending" || updated.is_reopened)) {
         const mIdx = state.myWorkTickets.findIndex((t) => t.id === updated.id);
         if (mIdx >= 0) {
             state.myWorkTickets[mIdx] = { ...state.myWorkTickets[mIdx], ...updated };
@@ -608,30 +627,21 @@ function applyTicketToQueue(updated, { oldStatus = null, wasClaimable = false } 
         );
         renderMyWorkRows(filteredMine);
     }
-
-    if (updated.is_reopened) {
-        const rIdx = state.reopenedTickets.findIndex((t) => t.id === updated.id);
-        if (rIdx >= 0) {
-            state.reopenedTickets[rIdx] = { ...state.reopenedTickets[rIdx], ...updated };
-        }
-        const filteredReopened = state.reopenedTickets.filter((t) => {
-            if (state.reopenedFilter === "active") {
-                return ["pending", "in_progress", "on_hold"].includes(t.status);
-            }
-            return t.status === state.reopenedFilter;
-        });
-        renderReopenedCards(filteredReopened);
-    }
 }
 
 async function loadQueue({ silent = false } = {}) {
     if (state.queueInFlight) return;
     state.queueInFlight = true;
     const listEl = document.getElementById("queueTicketsList");
+    if (!silent) {
+        if (!state.queueTickets.length) {
+            renderStatSkeletons(["statAvailable", "statInProgress", "statOnHold", "statResolved"]);
+        }
+        renderListSkeleton(listEl, { rows: 4, variant: "row" });
+    }
     try {
         const res = await maintenanceService.getQueue(state.session.accessToken, {
-            scope: state.scope,
-            status: state.statusFilter,
+            scope: "available",
             search: state.searchQuery,
         });
 
@@ -654,11 +664,11 @@ async function loadQueue({ silent = false } = {}) {
 
 async function refreshActiveTicketViews() {
     if (state.activeView === "viewMyWork") {
-        await loadMyWork({ silent: true });
-    } else if (state.activeView === "viewReopened") {
-        await loadReopenedWork({ silent: true });
+        await Promise.all([loadMyWork({ silent: true }), loadAlerts({ silent: true })]);
+    } else if (state.activeView === "viewAlerts") {
+        await loadAlerts({ silent: true });
     } else {
-        await loadQueue({ silent: true });
+        await Promise.all([loadQueue({ silent: true }), loadAlerts({ silent: true })]);
     }
 }
 
@@ -711,7 +721,10 @@ async function handleConfirmPartsClaim(requestId, btnEl, { reopenTicketId = null
 }
 
 async function handleClaim(ticketId, btnEl, { keepModalOpen = false } = {}) {
-    const existing = state.queueTickets.find((t) => t.id === ticketId) || state.activeTicket;
+    const existing =
+        state.queueTickets.find((t) => t.id === ticketId)
+        || state.myWorkTickets.find((t) => t.id === ticketId)
+        || state.activeTicket;
     setButtonLoading(btnEl, true, "Claim");
     try {
         const updated = await maintenanceService.claimTicket(state.session.accessToken, ticketId);
@@ -724,12 +737,12 @@ async function handleClaim(ticketId, btnEl, { keepModalOpen = false } = {}) {
         }
         showToast(`Claimed ${updated.ticket_code} — now In Progress.`, "success");
         emitLiveSync("tickets");
-        loadQueue({ silent: true });
+        refreshActiveTicketViews();
     } catch (err) {
         if (err.status === 409) {
             showToast(err.message || "Ticket was already claimed by another technician.", "error");
             emitLiveSync("tickets");
-            await loadQueue({ silent: true });
+            await refreshActiveTicketViews();
             if (keepModalOpen) {
                 bootstrap.Modal.getOrCreateInstance(document.getElementById("maintTicketModal")).hide();
             }
@@ -1091,8 +1104,7 @@ async function openTicketModal(ticketId) {
 
     const cached =
         state.queueTickets.find((t) => t.id === ticketId)
-        || state.myWorkTickets.find((t) => t.id === ticketId)
-        || state.reopenedTickets.find((t) => t.id === ticketId);
+        || state.myWorkTickets.find((t) => t.id === ticketId);
     document.getElementById("mtCode").textContent = cached?.ticket_code || "Ticket";
     document.getElementById("mtStatusWrap").innerHTML = "";
     if (cached?.status) {
@@ -1335,21 +1347,6 @@ function initControls() {
         });
     });
 
-    // Scope pills
-    document.querySelectorAll(".scope-pill").forEach((pill) => {
-        pill.addEventListener("click", () => {
-            state.scope = pill.getAttribute("data-scope") || "all";
-            syncScopePills();
-            loadQueue();
-        });
-    });
-
-    // Status filter
-    document.getElementById("statusFilterSelect")?.addEventListener("change", (e) => {
-        state.statusFilter = e.target.value || "all";
-        loadQueue();
-    });
-
     // Debounced search
     let searchTimer = null;
     document.getElementById("queueSearchInput")?.addEventListener("input", (e) => {
@@ -1375,22 +1372,17 @@ function initControls() {
         myWorkSearchTimer = setTimeout(() => loadMyWork(), 300);
     });
 
-    // Dedicated Reopened Work view filters & search
-    document.querySelectorAll(".reopened-filter-pill").forEach((pill) => {
+    // Dedicated Alerts view filters & mark all read
+    document.querySelectorAll(".alert-filter-pill").forEach((pill) => {
         pill.addEventListener("click", () => {
-            document.querySelectorAll(".reopened-filter-pill").forEach((p) => p.classList.remove("active"));
+            document.querySelectorAll(".alert-filter-pill").forEach((p) => p.classList.remove("active"));
             pill.classList.add("active");
-            state.reopenedFilter = pill.getAttribute("data-reopen-status") || "active";
-            loadReopenedWork();
+            state.alertFilter = pill.getAttribute("data-alert-filter") || "all";
+            renderAlerts();
         });
     });
 
-    let reopenedSearchTimer = null;
-    document.getElementById("reopenedSearchInput")?.addEventListener("input", (e) => {
-        clearTimeout(reopenedSearchTimer);
-        state.reopenedSearch = e.target.value;
-        reopenedSearchTimer = setTimeout(() => loadReopenedWork(), 300);
-    });
+    document.getElementById("btnMarkAllAlertsRead")?.addEventListener("click", markAllAlertsRead);
 
     // Contact & Alert Channel Profile Update
     document.getElementById("profileContactForm")?.addEventListener("submit", async (e) => {
@@ -1450,6 +1442,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!session) return;
     state.session = session;
 
+    loadReadAlertIds();
     renderProfileUi(session.profile);
     initControls();
     initModalHandlers();
@@ -1468,24 +1461,23 @@ document.addEventListener("DOMContentLoaded", async () => {
             return false;
         });
 
-    await Promise.all([verifyProfilePromise, loadQueue()]);
+    await Promise.all([verifyProfilePromise, loadQueue(), loadAlerts({ silent: true })]);
 
     const syncLive = () => {
         if (document.visibilityState !== "visible") return;
+        loadAlerts({ silent: true });
         if (state.activeView === "viewQueue") {
             loadQueue({ silent: true });
         } else if (state.activeView === "viewMyWork") {
             loadMyWork({ silent: true });
-        } else if (state.activeView === "viewReopened") {
-            loadReopenedWork({ silent: true });
         }
     };
     document.addEventListener("visibilitychange", syncLive);
     window.addEventListener("focus", syncLive);
     onLiveSync(() => {
+        loadAlerts({ silent: true });
         if (state.activeView === "viewQueue") loadQueue({ silent: true });
         else if (state.activeView === "viewMyWork") loadMyWork({ silent: true });
-        else if (state.activeView === "viewReopened") loadReopenedWork({ silent: true });
     });
     setInterval(syncLive, 6000);
 });

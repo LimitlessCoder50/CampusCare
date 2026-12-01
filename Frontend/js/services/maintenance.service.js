@@ -14,6 +14,10 @@ export const maintenanceService = {
         return apiRequest(`/maintenance/queue${suffix}`, { token });
     },
 
+    async listAlerts(token, limit = 50) {
+        return apiRequest(`/maintenance/alerts?limit=${encodeURIComponent(limit)}`, { token });
+    },
+
     async getTicketDetail(token, ticketId) {
         return apiRequest(`/maintenance/tickets/${encodeURIComponent(ticketId)}`, { token });
     },

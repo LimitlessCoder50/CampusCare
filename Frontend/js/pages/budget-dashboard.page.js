@@ -342,20 +342,7 @@ function renderRequests() {
             left.appendChild(warn);
         }
 
-        const actions = document.createElement("div");
-        actions.className = "d-flex gap-2";
-        if (req.status === "pending") {
-            const btnApprove = document.createElement("button");
-            btnApprove.className = "btn btn-sm btn-success fw-semibold";
-            btnApprove.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Approve`;
-            btnApprove.onclick = (e) => { e.stopPropagation(); openApproveModal(req); };
-            const btnReject = document.createElement("button");
-            btnReject.className = "btn btn-sm btn-outline-danger fw-semibold";
-            btnReject.innerHTML = `<i class="bi bi-x-circle me-1"></i> Decline`;
-            btnReject.onclick = (e) => { e.stopPropagation(); openRejectModal(req); };
-            actions.append(btnApprove, btnReject);
-        }
-        top.append(left, actions);
+        top.append(left);
 
         const body = document.createElement("div");
         body.className = "small";
@@ -375,6 +362,24 @@ function renderRequests() {
         }
 
         card.append(top, body);
+
+        if (req.status === "pending") {
+            const footer = document.createElement("div");
+            footer.className = "d-flex justify-content-end gap-2 mt-3 pt-2 border-top";
+            const btnApprove = document.createElement("button");
+            btnApprove.type = "button";
+            btnApprove.className = "btn btn-sm btn-success fw-semibold";
+            btnApprove.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Approve`;
+            btnApprove.onclick = (e) => { e.stopPropagation(); openApproveModal(req); };
+            const btnReject = document.createElement("button");
+            btnReject.type = "button";
+            btnReject.className = "btn btn-sm btn-outline-danger fw-semibold";
+            btnReject.innerHTML = `<i class="bi bi-x-circle me-1"></i> Decline`;
+            btnReject.onclick = (e) => { e.stopPropagation(); openRejectModal(req); };
+            footer.append(btnApprove, btnReject);
+            card.appendChild(footer);
+        }
+
         listEl.appendChild(card);
     });
 }
@@ -457,26 +462,8 @@ function openBudgetRequestDetailModal(req) {
         ? (req.is_direct_request ? "Campus Asset" : "Asset Replacement")
         : "Spare Part";
 
-    document.getElementById("bdDeptLabel").textContent = `${req.department_code || "DEPT"} — ${req.department_name || "—"} (FY ${req.fiscal_year})`;
-    document.getElementById("bdDeptAllocated").textContent = fmtPhp(req.department_allocated_budget);
-    document.getElementById("bdDeptCommitted").textContent = fmtPhp(req.department_committed_budget);
     document.getElementById("bdDeptRemaining").textContent = fmtPhp(req.department_remaining_budget);
     document.getElementById("bdEstimatedCost").textContent = fmtPhp(req.estimated_cost);
-
-    const impactBanner = document.getElementById("bdBudgetImpactBanner");
-    if (req.status === "pending") {
-        const projected = Number(req.department_remaining_budget || 0) - Number(req.estimated_cost || 0);
-        if (projected >= 0) {
-            impactBanner.className = "small p-2 rounded border bg-success-subtle text-success-emphasis border-success-subtle fw-semibold";
-            impactBanner.textContent = `Sufficient funds — Projected remaining balance after approval: ${fmtPhp(projected)}`;
-        } else {
-            impactBanner.className = "small p-2 rounded border bg-danger-subtle text-danger-emphasis border-danger-subtle fw-semibold";
-            impactBanner.textContent = `Insufficient funds — Exceeds remaining department budget by ${fmtPhp(Math.abs(projected))}`;
-        }
-        impactBanner.hidden = false;
-    } else {
-        impactBanner.hidden = true;
-    }
 
     const reviewWrap = document.getElementById("bdReviewOutcomeWrap");
     if (req.status !== "pending" || req.order_reference || req.budget_remarks) {
@@ -508,9 +495,10 @@ function openBudgetRequestDetailModal(req) {
     document.getElementById("bdSupplyEmail").textContent = req.requested_by_email || "";
     document.getElementById("bdQuotationNotes").textContent = req.quotation_notes || "—";
 
-    document.getElementById("bdMaintRequester").textContent = req.is_direct_request
-        ? "Supply Office (Direct Request)"
-        : (req.maintenance_requester_name || "Maintenance Technician");
+    const maintSection = document.getElementById("bdMaintenanceSection");
+    if (maintSection) maintSection.hidden = Boolean(req.is_direct_request);
+
+    document.getElementById("bdMaintRequester").textContent = req.maintenance_requester_name || "Maintenance Technician";
     const maintDeptEl = document.getElementById("bdMaintDept");
     if (req.maintenance_requester_department && !req.is_direct_request) {
         maintDeptEl.textContent = req.maintenance_requester_department;
@@ -531,8 +519,10 @@ function openBudgetRequestDetailModal(req) {
     document.getElementById("bdInventoryText").textContent = invParts.join(" · ");
     document.getElementById("bdInventoryWrap").hidden = invParts.length === 0;
 
-    document.getElementById("bdSupplyRemarks").textContent = req.supply_remarks || "";
-    document.getElementById("bdSupplyRemarksWrap").hidden = !req.supply_remarks;
+    const supplyRemarksText = (req.supply_remarks || "").trim();
+    const quotationNotesText = (req.quotation_notes || "").trim();
+    document.getElementById("bdSupplyRemarks").textContent = supplyRemarksText;
+    document.getElementById("bdSupplyRemarksWrap").hidden = !supplyRemarksText || supplyRemarksText === quotationNotesText;
 
     const repLabel = req.is_direct_request
         ? "Supply Office (Direct Request)"

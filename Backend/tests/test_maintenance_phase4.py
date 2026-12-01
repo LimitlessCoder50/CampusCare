@@ -633,21 +633,39 @@ def test_reopened_ticket_returns_to_claimable_maintenance_queue_and_legacy_rows_
     assert reopened.json()["status"] == "pending"
     assert reopened.json()["assigned_to"] == first_id
 
-    # Assigned tech sees it in Queue + Reopened Work with reason and can acknowledge cleanly
+    # Assigned tech sees reopened ticket in My Claimed Work (not Ticket Queue) and receives an alert
     q_reopen = client.get("/api/v1/maintenance/queue", headers={"Authorization": f"Bearer {tok_by_id[first_id]}"}).json()
-    assert q_reopen["stats"]["available_queue"] == 1
+    assert q_reopen["stats"]["available_queue"] == 0
     assert q_reopen["stats"]["reopened_count"] == 1
     assert q_reopen["tickets"][0]["can_claim"] is True
     assert q_reopen["tickets"][0]["is_reopened"] is True
     assert q_reopen["tickets"][0]["reopen_reason"] == "Connection drops again after 5 minutes."
 
-    reopened_scope = client.get(
-        "/api/v1/maintenance/queue?scope=reopened",
+    available_scope = client.get(
+        "/api/v1/maintenance/queue?scope=available",
         headers={"Authorization": f"Bearer {tok_by_id[first_id]}"},
     ).json()
-    assert len(reopened_scope["tickets"]) == 1
-    assert reopened_scope["tickets"][0]["id"] == tid
-    assert reopened_scope["tickets"][0]["reopen_reason"] == "Connection drops again after 5 minutes."
+    assert all(t["id"] != tid for t in available_scope["tickets"])
+
+    mine_scope = client.get(
+        "/api/v1/maintenance/queue?scope=mine",
+        headers={"Authorization": f"Bearer {tok_by_id[first_id]}"},
+    ).json()
+    assert len(mine_scope["tickets"]) == 1
+    assert mine_scope["tickets"][0]["id"] == tid
+    assert mine_scope["tickets"][0]["is_reopened"] is True
+    assert mine_scope["tickets"][0]["status"] == "pending"
+    assert mine_scope["tickets"][0]["reopen_reason"] == "Connection drops again after 5 minutes."
+
+    alerts_res = client.get(
+        "/api/v1/maintenance/alerts",
+        headers={"Authorization": f"Bearer {tok_by_id[first_id]}"},
+    )
+    assert alerts_res.status_code == 200
+    reopen_alerts = [a for a in alerts_res.json() if a["ticket_id"] == tid and a["category"] == "reopened"]
+    assert len(reopen_alerts) == 1
+    assert reopen_alerts[0]["action_required"] is True
+    assert "Connection drops again" in reopen_alerts[0]["message"]
 
     det = client.get(f"/api/v1/maintenance/tickets/{tid}", headers={"Authorization": f"Bearer {tok_by_id[first_id]}"})
     assert det.status_code == 200

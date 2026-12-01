@@ -16,6 +16,7 @@ from app.core.dependencies import (
 from app.providers.storage.image_processor import read_upload_bytes_limited
 from app.schemas.auth import ActorProfileResponse
 from app.schemas.maintenance import (
+    MaintenanceAlertItem,
     MaintenanceAvailabilityRequest,
     MaintenanceAvailabilityResponse,
     MaintenanceProfileUpdateRequest,
@@ -55,6 +56,15 @@ async def get_maintenance_queue(
         status=status,
         search=search,
     )
+
+
+@router.get("/alerts", response_model=list[MaintenanceAlertItem])
+async def list_maintenance_alerts(
+    personnel: Annotated[ActorProfileResponse, Depends(get_current_maintenance)],
+    maintenance_service: Annotated[MaintenanceService, Depends(get_maintenance_service)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[MaintenanceAlertItem]:
+    return await maintenance_service.list_alerts(personnel, limit=limit)
 
 
 @router.get("/tickets/{ticket_id}", response_model=MaintenanceTicketDetail)

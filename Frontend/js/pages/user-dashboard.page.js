@@ -17,11 +17,13 @@ import {
     getInitials,
     hideFeedback,
     onLiveSync,
+    renderListSkeleton,
+    renderStatSkeletons,
     safeMediaUrl,
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261125a";
+} from "../core/ui.js?v=20261201e";
 import { authService } from "../services/auth.service.js?v=20261123l";
 import { ticketService } from "../services/ticket.service.js?v=20261121b";
 
@@ -327,14 +329,20 @@ function applyTicketMutationToUi(updatedTicket, { oldStatus = null, isNew = fals
     renderMyTickets();
 }
 
-async function loadDashboardFeed() {
+async function loadDashboardFeed({ silent = false } = {}) {
+    if (!silent) {
+        if (!state.recentTickets.length) {
+            renderStatSkeletons(["statPending", "statProgress", "statResolved"]);
+        }
+        renderListSkeleton(document.getElementById("recentTicketsList"), { rows: 4, variant: "row" });
+    }
     try {
         const feed = await ticketService.getDashboardFeed(state.session.accessToken, 5);
         state.dashboardStats = feed.stats || {};
         state.recentTickets = Array.isArray(feed.recent_tickets) ? feed.recent_tickets : [];
         renderDashboardFeed();
     } catch (err) {
-        showToast(err.message || "Failed to load dashboard.", "error");
+        if (!silent) showToast(err.message || "Failed to load dashboard.", "error");
     }
 }
 
@@ -495,20 +503,28 @@ function renderAlerts() {
     }
 }
 
-async function loadAlerts() {
+async function loadAlerts({ silent = false } = {}) {
+    if (!silent) {
+        renderListSkeleton(document.getElementById("alertsList"), { rows: 4, variant: "alert" });
+    }
     try {
         const items = await ticketService.listAlerts(state.session.accessToken, 50);
         state.alerts = Array.isArray(items) ? items : [];
         updateAlertBadges();
         renderAlerts();
     } catch (err) {
-        const listEl = document.getElementById("alertsList");
-        if (listEl) renderEmptyList(listEl, err.message || "Unable to load alerts.", false);
+        if (!silent) {
+            const listEl = document.getElementById("alertsList");
+            if (listEl) renderEmptyList(listEl, err.message || "Unable to load alerts.", false);
+        }
     }
 }
 
-async function loadMyTickets() {
+async function loadMyTickets({ silent = false } = {}) {
     const listEl = document.getElementById("myTicketsList");
+    if (!silent) {
+        renderListSkeleton(listEl, { rows: 5, variant: "row" });
+    }
     try {
         const tickets = await ticketService.listMyTickets(state.session.accessToken, {
             status: state.statusFilter,
@@ -517,7 +533,7 @@ async function loadMyTickets() {
         state.myTickets = tickets;
         renderMyTickets();
     } catch (err) {
-        if (listEl) renderEmptyList(listEl, err.message || "Unable to load tickets.", false);
+        if (!silent && listEl) renderEmptyList(listEl, err.message || "Unable to load tickets.", false);
     }
 }
 
@@ -1215,16 +1231,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Auto-sync across views on tab focus, cross-tab updates & gentle 6s polling
     const syncLive = () => {
         if (document.visibilityState !== "visible") return;
-        loadAlerts();
-        if (state.activeView === "viewDashboard") loadDashboardFeed();
-        else if (state.activeView === "viewTickets") loadMyTickets();
+        loadAlerts({ silent: true });
+        if (state.activeView === "viewDashboard") loadDashboardFeed({ silent: true });
+        else if (state.activeView === "viewTickets") loadMyTickets({ silent: true });
     };
     document.addEventListener("visibilitychange", syncLive);
     window.addEventListener("focus", syncLive);
     onLiveSync(() => {
-        loadAlerts();
-        if (state.activeView === "viewDashboard") loadDashboardFeed();
-        else if (state.activeView === "viewTickets") loadMyTickets();
+        loadAlerts({ silent: true });
+        if (state.activeView === "viewDashboard") loadDashboardFeed({ silent: true });
+        else if (state.activeView === "viewTickets") loadMyTickets({ silent: true });
     });
     setInterval(syncLive, 6000);
 });

@@ -21,6 +21,7 @@ from app.repositories.user_repo import UserRepository
 from app.schemas.auth import ActorProfileResponse, CategoryBadge
 from app.schemas.common import format_display_name
 from app.schemas.maintenance import (
+    MaintenanceAlertItem,
     MaintenanceAvailabilityResponse,
     MaintenanceDashboardStats,
     MaintenanceProfileUpdateRequest,
@@ -460,9 +461,10 @@ class MaintenanceService:
             st = r.get("status")
             tid = str(r["id"])
             assigned = str(r.get("assigned_to") or "")
+            is_my_reopened_pending = tid in reopen_map and assigned == personnel.id and st == "pending"
             if tid in reopen_map and st in ("pending", "in_progress", "on_hold"):
                 stats.reopened_count += 1
-            if is_on_duty and st == "pending" and (not assigned or assigned == personnel.id):
+            if is_on_duty and st == "pending" and (not assigned or assigned == personnel.id) and not is_my_reopened_pending:
                 stats.available_queue += 1
             elif assigned == personnel.id:
                 if st == "in_progress":
@@ -479,6 +481,7 @@ class MaintenanceService:
                     r for r in all_rows
                     if r.get("status") == "pending"
                     and (not r.get("assigned_to") or str(r.get("assigned_to")) == personnel.id)
+                    and not (str(r["id"]) in reopen_map and str(r.get("assigned_to") or "") == personnel.id)
                 ]
                 if is_on_duty
                 else []
@@ -487,7 +490,7 @@ class MaintenanceService:
             scoped_rows = [
                 r for r in all_rows
                 if str(r.get("assigned_to") or "") == personnel.id
-                and r.get("status") != "pending"
+                and (r.get("status") != "pending" or str(r["id"]) in reopen_map)
             ]
         elif scope == "reopened":
             if status and status != "all":
@@ -553,6 +556,176 @@ class MaintenanceService:
             ready_to_claim=ready_to_claim,
             declined_requests=declined_requests,
         )
+
+    async def list_alerts(
+        self,
+        personnel: ActorProfileResponse,
+        *,
+        limit: int = 50,
+    ) -> list[MaintenanceAlertItem]:
+        is_on_duty = bool(personnel.is_available)
+        specialty_ids = self._specialty_ids(personnel)
+        unclaimed, mine = await asyncio.gather(
+            self._tickets.list_unclaimed_by_categories(list(specialty_ids))
+            if is_on_duty
+            else asyncio.sleep(0, result=[]),
+            self._tickets.list_by_assignee(personnel.id),
+        )
+
+        by_id: dict[str, dict[str, Any]] = {}
+        for row in unclaimed:
+            by_id[str(row["id"])] = row
+        for row in mine:
+            by_id[str(row["id"])] = row
+
+        if not by_id:
+            return []
+
+        all_ids = list(by_id.keys())
+        raw_updates, parts_reqs = await asyncio.gather(
+            self._tickets.list_updates_for_tickets(
+                all_ids,
+                actor_roles=["user", "admin"],
+                limit=limit * 2,
+            ),
+            self._supply.list_parts_requests_by_ticket_ids(all_ids)
+            if self._supply
+            else asyncio.sleep(0, result=[]),
+        )
+
+        alerts: list[MaintenanceAlertItem] = []
+
+        for u in raw_updates:
+            tid = str(u.get("ticket_id") or "")
+            ticket = by_id.get(tid)
+            if not ticket:
+                continue
+            actor_role = str(u.get("actor_role") or "")
+            old_status = u.get("old_status")
+            new_status = str(u.get("new_status") or "")
+            remarks = str(u.get("remarks") or "").strip()
+            assigned = str(ticket.get("assigned_to") or "")
+            curr_status = str(ticket.get("status") or "")
+
+            category: str = "ticket"
+            title = "Ticket Status Updated"
+            message = remarks or f"{ticket['ticket_code']} moved to {new_status.replace('_', ' ')}."
+            action_required = False
+            action_label: str | None = None
+
+            if actor_role == "user" and old_status == "resolved" and new_status == "pending":
+                category = "reopened"
+                title = "Ticket Reopened by Reporter"
+                clean_reason = remarks[len("Reopened by reporter:"):].strip() if remarks.startswith("Reopened by reporter:") else remarks
+                message = clean_reason or "Reporter reopened this ticket for further work."
+                action_required = curr_status == "pending" and (not assigned or assigned == personnel.id)
+                action_label = "Acknowledge" if (action_required and assigned == personnel.id) else ("Claim" if action_required else None)
+            elif actor_role == "user" and old_status is None and new_status == "pending":
+                category = "ticket"
+                title = "New Ticket Assigned to You" if assigned == personnel.id else "New Ticket in Your Queue"
+                message = remarks or f"New repair report for {ticket['asset']}."
+                action_required = curr_status == "pending" and (not assigned or assigned == personnel.id)
+                action_label = "Acknowledge" if (action_required and assigned == personnel.id) else ("Claim" if action_required else None)
+            elif actor_role == "user" and new_status == "closed":
+                category = "ticket"
+                title = "Ticket Cancelled by Reporter" if old_status == "pending" else "Resolution Confirmed by Reporter"
+                message = remarks or f"{ticket['ticket_code']} was closed by the reporter."
+            elif actor_role == "admin":
+                category = "admin"
+                if new_status == "closed":
+                    title = "Ticket Closed by Administrator"
+                elif new_status == "rejected":
+                    title = "Ticket Rejected by Administrator"
+                else:
+                    title = "Ticket Updated by Administrator"
+                message = remarks or f"{ticket['ticket_code']} was updated by an administrator."
+            else:
+                continue
+
+            alerts.append(
+                MaintenanceAlertItem(
+                    id=f"tu-{u['id']}",
+                    ticket_id=tid,
+                    ticket_code=str(ticket["ticket_code"]),
+                    asset=str(ticket["asset"]),
+                    building=str(ticket["building"]),
+                    room=str(ticket["room"]),
+                    category=category,  # type: ignore[arg-type]
+                    title=title,
+                    message=message,
+                    action_required=action_required,
+                    action_label=action_label,
+                    created_at=str(u.get("created_at") or ""),
+                )
+            )
+
+        for pr in parts_reqs:
+            tid = str(pr.get("ticket_id") or "")
+            ticket = by_id.get(tid)
+            if not ticket:
+                continue
+            is_req = str(pr.get("requested_by") or "") == personnel.id
+            is_assg = str(ticket.get("assigned_to") or "") == personnel.id
+            if not (is_req or is_assg):
+                continue
+
+            pr_status = str(pr.get("status") or "")
+            if pr_status in ("pending_supply", "claimed", "cancelled"):
+                continue
+
+            req_code = str(pr.get("request_code") or "")
+            item_name = str(pr.get("item_name") or "")
+            qty = int(pr.get("quantity") or 1)
+            supply_remarks = str(pr.get("supply_remarks") or "").strip()
+            curr_status = str(ticket.get("status") or "")
+
+            action_required = False
+            action_label = None
+            if pr_status == "issued":
+                title = "Parts Ready to Claim at Supply Office"
+                message = f"{req_code} ({item_name} ×{qty}) is ready for pickup."
+                if supply_remarks:
+                    message += f" Note: {supply_remarks}"
+                action_required = True
+                action_label = "Confirm Pickup"
+                ts = str(pr.get("issued_at") or pr.get("updated_at") or pr.get("created_at") or "")
+            elif pr_status == "supply_rejected":
+                title = "Supply Request Declined"
+                message = f"{req_code} ({item_name}) was declined by Supply Office."
+                if supply_remarks:
+                    message += f" Note: {supply_remarks}"
+                action_required = curr_status in ("in_progress", "on_hold")
+                action_label = "Revise Request" if action_required else None
+                ts = str(pr.get("updated_at") or pr.get("created_at") or "")
+            elif pr_status == "budget_rejected":
+                title = "Budget Request Declined"
+                message = f"{req_code} ({item_name}) budget request was declined."
+                ts = str(pr.get("updated_at") or pr.get("created_at") or "")
+            else:
+                label = _PROCUREMENT_LABELS.get(pr_status, pr_status.replace("_", " ").title())
+                title = f"Supply Update: {label}"
+                message = f"{req_code} ({item_name} ×{qty}) — {label}."
+                ts = str(pr.get("arrived_at") or pr.get("updated_at") or pr.get("created_at") or "")
+
+            alerts.append(
+                MaintenanceAlertItem(
+                    id=f"pr-{pr['id']}-{pr_status}",
+                    ticket_id=tid,
+                    ticket_code=str(ticket["ticket_code"]),
+                    asset=str(ticket["asset"]),
+                    building=str(ticket["building"]),
+                    room=str(ticket["room"]),
+                    category="supply",
+                    title=title,
+                    message=message,
+                    action_required=action_required,
+                    action_label=action_label,
+                    created_at=ts,
+                )
+            )
+
+        alerts.sort(key=lambda a: a.created_at, reverse=True)
+        return alerts[:limit]
 
     async def get_ticket_detail(
         self,

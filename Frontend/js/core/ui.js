@@ -342,3 +342,82 @@ export async function compressImageFile(file, maxDimension = 1280, quality = 0.8
     }
 }
 
+/**
+ * Render animated skeleton placeholders into a div-based list container.
+ * variant: "row" (ticket/queue rows), "alert" (notification cards), "card" (request/budget cards)
+ */
+export function renderListSkeleton(container, { rows = 4, variant = "row" } = {}) {
+    if (!container) return;
+    const items = [];
+    for (let i = 0; i < rows; i += 1) {
+        if (variant === "alert") {
+            items.push(
+                `<div class="cc-skeleton-alert" aria-hidden="true">`
+                + `<span class="cc-skeleton cc-skeleton-circle" style="width:38px;height:38px;"></span>`
+                + `<div class="flex-grow-1 d-flex flex-column gap-2">`
+                + `<div class="d-flex justify-content-between gap-2">`
+                + `<span class="cc-skeleton" style="width:42%;height:14px;"></span>`
+                + `<span class="cc-skeleton" style="width:18%;height:12px;"></span>`
+                + `</div>`
+                + `<span class="cc-skeleton" style="width:62%;height:12px;"></span>`
+                + `<span class="cc-skeleton" style="width:84%;height:11px;"></span>`
+                + `</div></div>`
+            );
+        } else if (variant === "card") {
+            items.push(
+                `<div class="cc-skeleton-card" aria-hidden="true">`
+                + `<div class="d-flex justify-content-between align-items-center gap-2 mb-2">`
+                + `<span class="cc-skeleton" style="width:32%;height:15px;"></span>`
+                + `<span class="cc-skeleton cc-skeleton-pill" style="width:92px;height:22px;"></span>`
+                + `</div>`
+                + `<span class="cc-skeleton d-block mb-2" style="width:58%;height:13px;"></span>`
+                + `<span class="cc-skeleton d-block" style="width:76%;height:11px;"></span>`
+                + `</div>`
+            );
+        } else {
+            items.push(
+                `<div class="cc-skeleton-row" aria-hidden="true">`
+                + `<span class="cc-skeleton" style="width:110px;height:14px;"></span>`
+                + `<div class="flex-grow-1 d-flex flex-column gap-2">`
+                + `<span class="cc-skeleton" style="width:48%;height:14px;"></span>`
+                + `<span class="cc-skeleton" style="width:32%;height:11px;"></span>`
+                + `</div>`
+                + `<span class="cc-skeleton cc-skeleton-pill" style="width:84px;height:22px;"></span>`
+                + `<span class="cc-skeleton d-none d-md-inline-block" style="width:76px;height:12px;"></span>`
+                + `</div>`
+            );
+        }
+    }
+    container.innerHTML = items.join("");
+}
+
+/**
+ * Render animated skeleton rows into a <tbody> element.
+ */
+export function renderTableSkeleton(tbody, { rows = 5, cols = 6 } = {}) {
+    if (!tbody) return;
+    const widths = ["72%", "85%", "64%", "55%", "70%", "48%", "60%"];
+    const html = [];
+    for (let r = 0; r < rows; r += 1) {
+        const tds = [];
+        for (let c = 0; c < cols; c += 1) {
+            const w = widths[(r + c) % widths.length];
+            tds.push(`<td><span class="cc-skeleton" style="width:${w};height:13px;"></span></td>`);
+        }
+        html.push(`<tr aria-hidden="true">${tds.join("")}</tr>`);
+    }
+    tbody.innerHTML = html.join("");
+}
+
+/**
+ * Display inline shimmer pills inside KPI stat elements before initial fetch completes.
+ */
+export function renderStatSkeletons(elementIds = []) {
+    elementIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.innerHTML = `<span class="cc-skeleton cc-skeleton-stat" aria-hidden="true"></span>`;
+        }
+    });
+}
+
