@@ -4,6 +4,9 @@ from typing import Any
 from app.core.supabase import SupabaseGateway
 
 
+_MAINT_COLS = "id,first_name,middle_name,last_name,email,department,phone_number,is_available,is_active,created_at"
+
+
 class MaintenanceRepository:
     """Data access for maintenance staff, admin-assigned specialties, and invites."""
 
@@ -13,6 +16,7 @@ class MaintenanceRepository:
     async def get_by_id(self, personnel_id: str) -> dict[str, Any] | None:
         return await self._db.select_one(
             "maintenance_personnel",
+            columns=_MAINT_COLS,
             filters={"id": f"eq.{personnel_id}"},
         )
 
@@ -138,6 +142,7 @@ class MaintenanceRepository:
         joined = ",".join(unique_ids)
         rows = await self._db.select(
             "maintenance_personnel",
+            columns=_MAINT_COLS,
             filters={"id": f"in.({joined})"},
         )
         return {str(r["id"]): r for r in rows}

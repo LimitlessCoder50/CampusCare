@@ -147,9 +147,12 @@ class Phase7FakeSupabaseGateway:
             self._pr_seq += 1
             row.setdefault("request_code", f"PR-2026-{self._pr_seq:04d}")
             row.setdefault("handled_by_supply", None)
+            row.setdefault("category_id", None)
+            row.setdefault("unit", None)
             row.setdefault("supply_remarks", None)
             row.setdefault("arrived_at", None)
             row.setdefault("issued_at", None)
+            row.setdefault("claimed_at", None)
             row.setdefault("created_at", now_iso)
             row.setdefault("updated_at", now_iso)
         elif table == "budget_requests":
@@ -577,6 +580,38 @@ def test_office_invites_rbac_inventory_warranties_and_in_stock_issuance():
     assert asset_expired.json()["warranty_status"] == "expired"
     asset_id = asset_expired.json()["id"]
 
+    # Registering Supply Office stock asset without department, building, or room succeeds as Unassigned
+    stock_asset = client.post(
+        "/api/v1/supply/assets",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "asset_tag": "EVSU-SP-001",
+            "name": "Standby Router",
+            "category_id": 2,
+        },
+    )
+    assert stock_asset.status_code == 201
+    assert stock_asset.json()["department_id"] is None
+    assert stock_asset.json()["department_name"] == "Supply Office (Unassigned)"
+    assert stock_asset.json()["building"] is None
+    assert stock_asset.json()["room"] is None
+
+    search_assets = client.get("/api/v1/supply/assets?search=Standby", headers={"Authorization": f"Bearer {supply_tok}"})
+    assert search_assets.status_code == 200
+    assert any(a["id"] == stock_asset.json()["id"] for a in search_assets.json())
+
+    cat_res = client.get("/api/v1/maintenance/supply-catalog", headers={"Authorization": f"Bearer {tech_tok}"})
+    assert cat_res.status_code == 200
+    assert any(a["id"] == stock_asset.json()["id"] and a["department_id"] is None for a in cat_res.json()["assets"])
+
+    assigned_res = client.patch(
+        f"/api/v1/supply/assets/{stock_asset.json()['id']}",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"department_id": 1},
+    )
+    assert assigned_res.status_code == 200
+    assert assigned_res.json()["department_id"] == 1
+
     # Student reports broken AC -> Maintenance acknowledges
     t_res = client.post(
         "/api/v1/tickets",
@@ -651,9 +686,68 @@ def test_office_invites_rbac_inventory_warranties_and_in_stock_issuance():
     assert txs[0]["quantity_delta"] == -2
     assert txs[0]["balance_after"] == 1
 
-    # Maintenance sees issued badge and resolves ticket with mandatory proof photo
+    # Maintenance receives Ready-to-Claim notification, confirms pickup, and ticket auto-resumes to in_progress
+    q_after = client.get("/api/v1/maintenance/queue", headers={"Authorization": f"Bearer {tech_tok}"})
+    assert q_after.status_code == 200
+    q_data = q_after.json()
+    assert q_data["stats"]["ready_to_claim_count"] == 1
+    assert len(q_data["ready_to_claim"]) == 1
+    assert q_data["ready_to_claim"][0]["id"] == req_id
+
     t_after = client.get(f"/api/v1/maintenance/tickets/{tid}", headers={"Authorization": f"Bearer {tech_tok}"}).json()
     assert t_after["procurement_status"] == "issued"
+    assert t_after["status"] == "on_hold"
+
+    claim_res = client.post(
+        f"/api/v1/maintenance/parts-requests/{req_id}/confirm-claim",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    )
+    assert claim_res.status_code == 200
+    assert claim_res.json()["status"] == "claimed"
+    assert claim_res.json()["claimed_at"] is not None
+
+    # Double-confirming the same issued item is rejected
+    dup_claim = client.post(
+        f"/api/v1/maintenance/parts-requests/{req_id}/confirm-claim",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    )
+    assert dup_claim.status_code == 422
+
+    q_resumed = client.get("/api/v1/maintenance/queue", headers={"Authorization": f"Bearer {tech_tok}"}).json()
+    assert q_resumed["stats"]["ready_to_claim_count"] == 0
+    assert q_resumed["ready_to_claim"] == []
+
+    t_resumed = client.get(f"/api/v1/maintenance/tickets/{tid}", headers={"Authorization": f"Bearer {tech_tok}"}).json()
+    assert t_resumed["status"] == "in_progress"
+    assert t_resumed["procurement_status"] == "claimed"
+
+    #Issuing an unassigned standby asset on a report auto-fills its department, building, and room
+    pr_asset = client.post(
+        f"/api/v1/maintenance/tickets/{tid}/parts-requests",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+        json={
+            "request_type": "spare_part",
+            "spare_part_id": part_id,
+            "department_id": 1,
+            "item_name": "Standby Router",
+            "quantity": 1,
+            "justification": "Deploying standby unit to Engineering Room 202.",
+        },
+    )
+    assert pr_asset.status_code == 201
+    standby_req_id = pr_asset.json()["id"]
+    standby_issue = client.post(
+        f"/api/v1/supply/requests/{standby_req_id}/issue",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"asset_id": stock_asset.json()["id"]},
+    )
+    assert standby_issue.status_code == 200
+
+    assets_after_issue = client.get("/api/v1/supply/assets?search=Standby", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+    issued_stock_asset = next(a for a in assets_after_issue if a["id"] == stock_asset.json()["id"])
+    assert issued_stock_asset["department_id"] == 1
+    assert issued_stock_asset["building"] == "Engineering"
+    assert issued_stock_asset["room"] == "Room 202"
 
     resolved = client.post(
         f"/api/v1/maintenance/tickets/{tid}/status",
@@ -683,6 +777,29 @@ def test_out_of_stock_escalation_budget_approval_rejection_and_arrival_flow():
     )
     assert alloc_res.status_code == 200
     assert alloc_res.json()["remaining_amount"] == 10000.0
+
+    # Free-text department allocation auto-creates new department and reuses it case-insensitively
+    free_alloc = client.put(
+        "/api/v1/budget/allocations",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"department_name": "College of Technology", "fiscal_year": fy, "allocated_amount": 15000.0},
+    )
+    assert free_alloc.status_code == 200
+    assert free_alloc.json()["department_name"] == "College of Technology"
+    assert free_alloc.json()["department_code"] == "COT"
+    cot_id = free_alloc.json()["department_id"]
+
+    depts_list = client.get("/api/v1/budget/departments", headers={"Authorization": f"Bearer {budget_tok}"}).json()
+    assert any(d["id"] == cot_id and d["name"] == "College of Technology" for d in depts_list)
+
+    free_update = client.put(
+        "/api/v1/budget/allocations",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"department_name": "college of technology", "fiscal_year": fy, "allocated_amount": 20000.0},
+    )
+    assert free_update.status_code == 200
+    assert free_update.json()["department_id"] == cot_id
+    assert free_update.json()["allocated_amount"] == 20000.0
 
     # Student files AC breakdown ticket -> Maintenance claims -> requests Asset Replacement
     t_res = client.post(
@@ -730,11 +847,36 @@ def test_out_of_stock_escalation_budget_approval_rejection_and_arrival_flow():
     assert esc1.json()["status"] == "awaiting_budget"
     breq_id = esc1.json()["budget_request"]["id"]
 
+    # Budget Office dashboard includes full ticket, reporter, maintenance, and budget details
+    bud_dash = client.get(f"/api/v1/budget/dashboard?fiscal_year={fy}", headers={"Authorization": f"Bearer {budget_tok}"})
+    assert bud_dash.status_code == 200
+    bud_item = next(r for r in bud_dash.json()["requests"] if r["id"] == breq_id)
+    assert bud_item["ticket_asset"] == "Compressor Unit"
+    assert bud_item["ticket_building"] == "Engineering"
+    assert bud_item["ticket_room"] == "Lab 101"
+    assert bud_item["ticket_description"]
+    assert bud_item["ticket_photo_url"]
+    assert bud_item["reporter_name"] == "Ana Reyes"
+    assert bud_item["justification"] == "Old compressor coil shorted internally."
+    assert bud_item["maintenance_requester_name"]
+    assert bud_item["department_allocated_budget"] == 10000.0
+    assert bud_item["department_committed_budget"] == 0.0
+    assert bud_item["department_remaining_budget"] == 10000.0
+    assert bud_item["parts_request_status"] == "awaiting_budget"
+
+    # Supply Office cannot place order before Budget Office approves (422)
+    premature_order = client.post(
+        f"/api/v1/supply/requests/{req_id}/place-order",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"order_reference": "PO-EARLY-001"},
+    )
+    assert premature_order.status_code == 422
+
     # Budget Office cannot approve when estimated cost exceeds remaining budget (422)
     over_budget = client.post(
-        f"/api/v1/budget/requests/{breq_id}/approve-order",
+        f"/api/v1/budget/requests/{breq_id}/approve",
         headers={"Authorization": f"Bearer {budget_tok}"},
-        json={"order_reference": "PO-FAIL-001"},
+        json={},
     )
     assert over_budget.status_code == 422
     assert over_budget.json()["error"]["code"] == "INSUFFICIENT_DEPARTMENT_BUDGET"
@@ -752,7 +894,15 @@ def test_out_of_stock_escalation_budget_approval_rejection_and_arrival_flow():
     assert t_check["status"] == "on_hold"
     assert t_check["procurement_status"] == "budget_rejected"
 
-    # Scenario 2: Supply re-escalates with lower vendor quote (PHP 8,500) -> Budget approves & orders
+    # Supply Office cannot place order while budget_rejected (422)
+    rejected_order = client.post(
+        f"/api/v1/supply/requests/{req_id}/place-order",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"order_reference": "PO-REJ-001"},
+    )
+    assert rejected_order.status_code == 422
+
+    # Scenario 2: Supply re-escalates with lower vendor quote (PHP 8,500) -> Budget approves -> Supply places order
     esc2 = client.post(
         f"/api/v1/supply/requests/{req_id}/request-budget",
         headers={"Authorization": f"Bearer {supply_tok}"},
@@ -766,27 +916,404 @@ def test_out_of_stock_escalation_budget_approval_rejection_and_arrival_flow():
     assert esc2.status_code == 200
     assert esc2.json()["status"] == "awaiting_budget"
 
-    appr = client.post(
-        f"/api/v1/budget/requests/{breq_id}/approve-order",
+    # Custom approved_amount overrides are rejected (422); Budget Office approves the exact Supply estimate
+    bad_override = client.post(
+        f"/api/v1/budget/requests/{breq_id}/approve",
         headers={"Authorization": f"Bearer {budget_tok}"},
-        json={
-            "approved_amount": 8500.0,
-            "order_reference": "PO-2026-077",
-            "expected_delivery_date": "2026-12-01",
-            "budget_remarks": "Approved and ordered from Vendor B.",
-        },
+        json={"approved_amount": 5000.0},
+    )
+    assert bad_override.status_code == 422
+
+    appr = client.post(
+        f"/api/v1/budget/requests/{breq_id}/approve",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"budget_remarks": "Approved within Q4 Engineering budget."},
     )
     assert appr.status_code == 200
-    assert appr.json()["status"] == "approved_ordered"
+    assert appr.json()["status"] == "approved"
+    assert appr.json()["approved_amount"] == 8500.0
     assert appr.json()["department_remaining_budget"] == 1500.0
 
-    # Supply Office sees ordered status -> marks arrived & issues immediately to Maintenance
+    # Ticket procurement_status reflects budget_approved; cannot mark arrived before Supply orders
+    future_exp = (datetime.now(timezone.utc).date() + timedelta(days=365)).isoformat()
+    t_approved = client.get(f"/api/v1/maintenance/tickets/{tid}", headers={"Authorization": f"Bearer {tech_tok}"}).json()
+    assert t_approved["procurement_status"] == "budget_approved"
+    premature_arrive = client.post(
+        f"/api/v1/supply/requests/{req_id}/mark-arrived",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "brand": "Carrier",
+            "supplier": "Vendor B HVAC Supply",
+            "supplier_contact": "09171234567",
+            "warranty_expires_at": future_exp,
+        },
+    )
+    assert premature_arrive.status_code == 422
+
+    # Supply Office places the order -> status becomes ordered with PO reference & ETA
+    ord_res = client.post(
+        f"/api/v1/supply/requests/{req_id}/place-order",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "order_reference": "PO-2026-077",
+            "expected_delivery_date": "2026-12-01",
+            "supply_remarks": "Ordered from Vendor B.",
+        },
+    )
+    assert ord_res.status_code == 200
+    assert ord_res.json()["status"] == "ordered"
+    assert ord_res.json()["budget_request"]["order_reference"] == "PO-2026-077"
+    assert ord_res.json()["budget_request"]["expected_delivery_date"] == "2026-12-01"
+
+    # Marking arrived without required warranty/seller/contact/brand fails (422)
+    missing_arrival_fields = client.post(
+        f"/api/v1/supply/requests/{req_id}/mark-arrived",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={},
+    )
+    assert missing_arrival_fields.status_code == 422
+
+    # Supply Office marks arrived with brand/seller/contact/warranty -> auto-registers in Assets & Warranty
     arr = client.post(
         f"/api/v1/supply/requests/{req_id}/mark-arrived",
         headers={"Authorization": f"Bearer {supply_tok}"},
-        json={"supply_remarks": "Delivered and inspected; issued to Juan.", "issue_immediately": True},
+        json={
+            "brand": "Carrier",
+            "supplier": "Vendor B HVAC Supply",
+            "supplier_contact": "09171234567",
+            "warranty_expires_at": future_exp,
+            "supply_remarks": "Delivered and inspected; issued to Juan.",
+            "issue_immediately": True,
+        },
     )
     assert arr.status_code == 200
     assert arr.json()["status"] == "issued"
     assert arr.json()["arrived_at"] is not None
     assert arr.json()["issued_at"] is not None
+    assert arr.json()["asset_id"] is not None
+
+    assets_list = client.get("/api/v1/supply/assets", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+    registered = next(a for a in assets_list if a["id"] == arr.json()["asset_id"])
+    assert registered["name"] == "2HP Inverter Compressor"
+    assert registered["brand"] == "Carrier"
+    assert registered["supplier"] == "Vendor B HVAC Supply"
+    assert registered["supplier_contact"] == "09171234567"
+    assert registered["warranty_expires_at"] == future_exp
+    assert registered["warranty_status"] == "active"
+
+
+def test_supply_direct_stock_and_asset_requests_without_ticket():
+    client, gw, email_prov = _build_env()
+    admin_tok = gw.seed_admin()
+
+    supply_tok = _invite_and_activate_office(client, email_prov, admin_tok, "supply_office", "sup3@evsu.edu.ph")
+    budget_tok = _invite_and_activate_office(client, email_prov, admin_tok, "budget_office", "bud3@evsu.edu.ph")
+
+    fy = datetime.now(timezone.utc).year
+    alloc = client.put(
+        "/api/v1/budget/allocations",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"department_name": "Supply Office", "fiscal_year": fy, "allocated_amount": 50000.0},
+    )
+    assert alloc.status_code == 200
+    dept_id = alloc.json()["department_id"]
+
+    # Create an existing spare part with 2 on hand
+    part_res = client.post(
+        "/api/v1/supply/parts",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"name": "LED Tube 18W", "category_id": 1, "quantity_on_hand": 2, "unit": "pcs", "unit_cost": 250.0},
+    )
+    assert part_res.status_code == 201
+    part_id = part_res.json()["id"]
+
+    # 1) Direct restock of existing spare part (no ticket required)
+    restock_req = client.post(
+        "/api/v1/supply/requests",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "request_type": "spare_part",
+            "spare_part_id": part_id,
+            "item_name": "LED Tube 18W",
+            "quantity": 10,
+            "department_id": dept_id,
+            "estimated_cost": 2400.0,
+            "quotation_notes": "Bulk stockroom restock for Electrical maintenance.",
+            "fiscal_year": fy,
+        },
+    )
+    assert restock_req.status_code == 201
+    restock_data = restock_req.json()
+    assert restock_data["is_direct_request"] is True
+    assert restock_data["ticket_id"] is None
+    assert restock_data["status"] == "awaiting_budget"
+    restock_id = restock_data["id"]
+    restock_bud_id = restock_data["budget_request"]["id"]
+
+    # Budget Office sees direct request cleanly and approves
+    bud_dash = client.get(f"/api/v1/budget/dashboard?fiscal_year={fy}", headers={"Authorization": f"Bearer {budget_tok}"}).json()
+    bud_row = next(r for r in bud_dash["requests"] if r["id"] == restock_bud_id)
+    assert bud_row["is_direct_request"] is True
+    assert bud_row["ticket_id"] is None
+    assert bud_row["ticket_code"] == "Direct Stock Request"
+
+    assert client.post(
+        f"/api/v1/budget/requests/{restock_bud_id}/approve",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"budget_remarks": "Approved for stockroom restock."},
+    ).status_code == 200
+
+    assert client.post(
+        f"/api/v1/supply/requests/{restock_id}/place-order",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"order_reference": "PO-DIR-001"},
+    ).status_code == 200
+
+    # Spare-part direct arrival needs no brand/warranty; auto-adds stock + logs stock_in
+    arr_restock = client.post(
+        f"/api/v1/supply/requests/{restock_id}/mark-arrived",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"supply_remarks": "10 tubes received in good condition."},
+    )
+    assert arr_restock.status_code == 200
+    assert arr_restock.json()["status"] == "stocked"
+
+    # Cannot issue a direct stock request via Maintenance issuance
+    assert client.post(
+        f"/api/v1/supply/requests/{restock_id}/issue",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={},
+    ).status_code == 422
+
+    parts_after_restock = client.get("/api/v1/supply/parts", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+    updated_tube = next(p for p in parts_after_restock if p["id"] == part_id)
+    assert updated_tube["quantity_on_hand"] == 12
+
+    txs = client.get("/api/v1/supply/transactions", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+    assert txs[0]["transaction_type"] == "stock_in"
+    assert txs[0]["quantity_delta"] == 10
+    assert txs[0]["balance_after"] == 12
+
+    # 2) Direct request for a brand-new spare part -> auto-creates spare part on arrival
+    new_part_req = client.post(
+        "/api/v1/supply/requests",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "request_type": "spare_part",
+            "item_name": "RJ45 Cat6 Connectors",
+            "category_id": 1,
+            "unit": "boxes",
+            "quantity": 4,
+            "department_id": dept_id,
+            "estimated_cost": 1600.0,
+            "quotation_notes": "New LAN crimping connectors for Electrical stock.",
+            "fiscal_year": fy,
+        },
+    )
+    assert new_part_req.status_code == 201
+    np_id = new_part_req.json()["id"]
+    np_bud_id = new_part_req.json()["budget_request"]["id"]
+    assert client.post(f"/api/v1/budget/requests/{np_bud_id}/approve", headers={"Authorization": f"Bearer {budget_tok}"}, json={}).status_code == 200
+    assert client.post(f"/api/v1/supply/requests/{np_id}/place-order", headers={"Authorization": f"Bearer {supply_tok}"}, json={"order_reference": "PO-DIR-002"}).status_code == 200
+    np_arr = client.post(f"/api/v1/supply/requests/{np_id}/mark-arrived", headers={"Authorization": f"Bearer {supply_tok}"}, json={})
+    assert np_arr.status_code == 200
+    assert np_arr.json()["status"] == "stocked"
+    assert np_arr.json()["spare_part_id"] is not None
+
+    parts_all = client.get("/api/v1/supply/parts", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+    created_part = next(p for p in parts_all if p["id"] == np_arr.json()["spare_part_id"])
+    assert created_part["name"] == "RJ45 Cat6 Connectors"
+    assert created_part["quantity_on_hand"] == 4
+    assert created_part["unit"] == "boxes"
+    assert created_part["unit_cost"] == 400.0
+
+    # 3) Direct standalone Campus Asset request (qty=2) -> declines then resubmits -> registers 2 Unassigned assets
+    asset_req = client.post(
+        "/api/v1/supply/requests",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "request_type": "asset_replacement",
+            "item_name": "Standby UPS 1500VA",
+            "category_id": 2,
+            "quantity": 2,
+            "department_id": dept_id,
+            "estimated_cost": 12000.0,
+            "quotation_notes": "Vendor quote for 2 backup UPS units for Supply stockroom.",
+            "fiscal_year": fy,
+        },
+    )
+    assert asset_req.status_code == 201
+    ar_id = asset_req.json()["id"]
+    ar_bud_id = asset_req.json()["budget_request"]["id"]
+
+    # Budget declines once, Supply resubmits lower quote -> Budget approves -> Supply orders
+    assert client.post(
+        f"/api/v1/budget/requests/{ar_bud_id}/reject",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"budget_remarks": "Request lower supplier quote."},
+    ).status_code == 200
+    resub = client.post(
+        f"/api/v1/supply/requests/{ar_id}/request-budget",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "department_id": dept_id,
+            "estimated_cost": 9600.0,
+            "quotation_notes": "Updated quote at 4,800 per UPS unit.",
+            "fiscal_year": fy,
+        },
+    )
+    assert resub.status_code == 200
+    assert resub.json()["status"] == "awaiting_budget"
+
+    assert client.post(f"/api/v1/budget/requests/{ar_bud_id}/approve", headers={"Authorization": f"Bearer {budget_tok}"}, json={}).status_code == 200
+    assert client.post(f"/api/v1/supply/requests/{ar_id}/place-order", headers={"Authorization": f"Bearer {supply_tok}"}, json={"order_reference": "PO-DIR-003"}).status_code == 200
+
+    # Standalone asset arrival requires brand/seller/contact/warranty (422 if omitted)
+    assert client.post(f"/api/v1/supply/requests/{ar_id}/mark-arrived", headers={"Authorization": f"Bearer {supply_tok}"}, json={}).status_code == 422
+
+    future_exp = (datetime.now(timezone.utc).date() + timedelta(days=730)).isoformat()
+    ar_arr = client.post(
+        f"/api/v1/supply/requests/{ar_id}/mark-arrived",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "brand": "APC",
+            "supplier": "PowerTech PH",
+            "supplier_contact": "09181234567",
+            "warranty_expires_at": future_exp,
+            "supply_remarks": "2 UPS units received into stockroom.",
+        },
+    )
+    assert ar_arr.status_code == 200
+    assert ar_arr.json()["status"] == "stocked"
+    assert ar_arr.json()["asset_id"] is not None
+
+    ups_assets = [
+        a for a in client.get("/api/v1/supply/assets", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+        if a["name"] == "Standby UPS 1500VA"
+    ]
+    assert len(ups_assets) == 2
+    assert all(a["department_id"] is None and a["department_name"] == "Supply Office (Unassigned)" for a in ups_assets)
+    assert all(a["brand"] == "APC" and a["warranty_expires_at"] == future_exp for a in ups_assets)
+
+
+def test_supply_can_decline_maintenance_request_with_optional_note_and_tech_can_request_again():
+    """Supply Office can decline a Maintenance parts request (optional note), notify tech, and allow re-requesting."""
+    client, fake_db, fake_email = _build_env()
+
+    admin_tok = fake_db.seed_admin()
+    supply_tok = _invite_and_activate_office(
+        client,
+        fake_email,
+        admin_tok,
+        "supply_office",
+        "supply.decl@evsu.edu.ph",
+    )
+    _tech_id, tech_tok = fake_db.seed_tech(email="tech.decl@evsu.edu.ph", category_ids=[1])
+    user_tok = fake_db.seed_user(email="user.decl@gmail.com")
+
+    # User files a ticket -> Maintenance claims -> requests a wrong part
+    t_resp = client.post(
+        "/api/v1/tickets",
+        headers={"Authorization": f"Bearer {user_tok}"},
+        data={
+            "category_id": "1",
+            "building": "Engineering Building",
+            "room": "Room 302",
+            "asset": "Ceiling Light",
+            "description": "Flickering tube light in Room 302.",
+        },
+        files={"photo": ("lamp.png", _make_png(), "image/png")},
+    )
+    assert t_resp.status_code == 201
+    ticket_id = t_resp.json()["id"]
+
+    assert client.post(
+        f"/api/v1/maintenance/tickets/{ticket_id}/claim",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    ).status_code == 200
+
+    req1 = client.post(
+        f"/api/v1/maintenance/tickets/{ticket_id}/parts-requests",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+        json={
+            "request_type": "spare_part",
+            "item_name": "Wrong Wattage Bulb 500W",
+            "quantity": 10,
+            "justification": "Need replacement bulb for Room 302.",
+        },
+    )
+    assert req1.status_code == 201
+    pr1_id = req1.json()["id"]
+    pr1_code = req1.json()["request_code"]
+
+    # Supply Office declines with an optional note explaining the wrong info
+    email_count_before = len(fake_email.sent)
+    decl1 = client.post(
+        f"/api/v1/supply/requests/{pr1_id}/decline",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"supply_remarks": "Incorrect wattage and quantity — Room 302 uses 18W LED tubes (qty 2)."},
+    )
+    assert decl1.status_code == 200
+    d1_data = decl1.json()
+    assert d1_data["status"] == "supply_rejected"
+    assert "18W LED tubes" in (d1_data["supply_remarks"] or "")
+
+    # Cannot decline an already-declined request (422)
+    assert client.post(
+        f"/api/v1/supply/requests/{pr1_id}/decline",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={},
+    ).status_code == 422
+
+    # Technician receives email notification containing the Supply Office note
+    assert len(fake_email.sent) == email_count_before + 1
+    sent_msg = fake_email.sent[-1]
+    assert sent_msg.to_email == "tech.decl@evsu.edu.ph"
+    assert pr1_code in sent_msg.subject
+    assert "18W LED tubes" in sent_msg.text_body
+
+    # Maintenance queue surfaces the declined request & badge so technician gets in-app notification
+    q_after_decline = client.get(
+        "/api/v1/maintenance/queue",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    )
+    assert q_after_decline.status_code == 200
+    q_json = q_after_decline.json()
+    assert any(item["id"] == pr1_id and "18W LED tubes" in (item["supply_remarks"] or "") for item in q_json["declined_requests"])
+    t_row = next(t for t in q_json["tickets"] if t["id"] == ticket_id)
+    assert t_row["procurement_status"] == "supply_rejected"
+    assert t_row["procurement_label"] == "Declined by Supply"
+
+    # Maintenance technician can submit a corrected request again on the same ticket
+    req2 = client.post(
+        f"/api/v1/maintenance/tickets/{ticket_id}/parts-requests",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+        json={
+            "request_type": "spare_part",
+            "item_name": "LED Tube 18W",
+            "quantity": 2,
+            "justification": "Corrected wattage and quantity for Room 302.",
+        },
+    )
+    assert req2.status_code == 201
+    pr2_id = req2.json()["id"]
+
+    # Queue immediately reflects pending_supply again and clears the active declined_requests alert
+    q_after_re = client.get(
+        "/api/v1/maintenance/queue",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    ).json()
+    assert not any(item["ticket_id"] == ticket_id for item in q_after_re["declined_requests"])
+    t_row2 = next(t for t in q_after_re["tickets"] if t["id"] == ticket_id)
+    assert t_row2["procurement_status"] == "pending_supply"
+
+    # Supply Office can also decline WITHOUT a note (note is optional)
+    decl2 = client.post(
+        f"/api/v1/supply/requests/{pr2_id}/decline",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={},
+    )
+    assert decl2.status_code == 200
+    assert decl2.json()["status"] == "supply_rejected"
+    assert decl2.json()["supply_remarks"] is None
+

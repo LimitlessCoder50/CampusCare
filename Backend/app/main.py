@@ -1,13 +1,16 @@
 """CampusCare V1 FastAPI Application Factory."""
 
+from contextlib import asynccontextmanager
 import logging
+import time
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
+from app.core.supabase import close_shared_clients, warmup_shared_client
 from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
 from app.routers.budget import router as budget_router
@@ -24,14 +27,44 @@ logging.basicConfig(
 )
 
 
+_perf_logger = logging.getLogger("campuscare.perf")
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        warmup_shared_client(settings.supabase_url)
+        try:
+            yield
+        finally:
+            await close_shared_clients()
 
     app = FastAPI(
         title=settings.app_name,
         version="1.0.0",
         description="Web-Based Campus Asset Reporting and Ticketing System with SMS Integration for EVSU-OC.",
+        lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def timing_middleware(request: Request, call_next):
+        start = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        response.headers["X-Response-Time-Ms"] = f"{elapsed_ms:.1f}"
+        response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
+        path = request.url.path
+        if path.startswith("/api/v1/supply") or path.startswith("/api/v1/budget"):
+            _perf_logger.info(
+                "%s %s -> %d (%.1f ms)",
+                request.method,
+                path,
+                response.status_code,
+                elapsed_ms,
+            )
+        return response
 
     app.add_middleware(
         CORSMiddleware,

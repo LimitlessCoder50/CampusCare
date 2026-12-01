@@ -5,6 +5,9 @@ from app.core.supabase import SupabaseGateway
 from app.schemas.auth import OfficeRole
 
 
+_OFFICE_STAFF_COLS = "id,first_name,middle_name,last_name,email,phone_number,is_active,created_at"
+
+
 class OfficeRepository:
     """Data access for Supply Office & Budget Office staff accounts and email invitations."""
 
@@ -18,12 +21,14 @@ class OfficeRepository:
     async def get_by_id(self, role: OfficeRole, personnel_id: str) -> dict[str, Any] | None:
         return await self._db.select_one(
             self.table_for_role(role),
+            columns=_OFFICE_STAFF_COLS,
             filters={"id": f"eq.{personnel_id}"},
         )
 
     async def get_by_email(self, role: OfficeRole, email: str) -> dict[str, Any] | None:
         return await self._db.select_one(
             self.table_for_role(role),
+            columns=_OFFICE_STAFF_COLS,
             filters={"email": f"eq.{email.lower()}"},
         )
 
@@ -36,6 +41,7 @@ class OfficeRepository:
             return {}
         rows = await self._db.select(
             self.table_for_role(role),
+            columns=_OFFICE_STAFF_COLS,
             filters={"id": f"in.({','.join(unique_ids)})"},
         )
         return {str(r["id"]): r for r in rows}
@@ -43,6 +49,7 @@ class OfficeRepository:
     async def list_all(self, role: OfficeRole, *, limit: int = 500) -> list[dict[str, Any]]:
         return await self._db.select(
             self.table_for_role(role),
+            columns=_OFFICE_STAFF_COLS,
             order="created_at.desc",
             limit=limit,
         )
@@ -50,6 +57,7 @@ class OfficeRepository:
     async def list_active(self, role: OfficeRole, *, limit: int = 200) -> list[dict[str, Any]]:
         return await self._db.select(
             self.table_for_role(role),
+            columns="id,first_name,middle_name,last_name,email,is_active",
             filters={"is_active": "eq.true"},
             order="created_at.asc",
             limit=limit,

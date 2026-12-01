@@ -74,8 +74,32 @@ export const supplyService = {
         });
     },
 
+    async declineRequest(token, requestId, body = {}) {
+        return apiRequest(`/supply/requests/${encodeURIComponent(requestId)}/decline`, {
+            method: "POST",
+            token,
+            body,
+        });
+    },
+
+    async createDirectRequest(token, body) {
+        return apiRequest("/supply/requests", {
+            method: "POST",
+            token,
+            body,
+        });
+    },
+
     async requestBudget(token, requestId, body) {
         return apiRequest(`/supply/requests/${encodeURIComponent(requestId)}/request-budget`, {
+            method: "POST",
+            token,
+            body,
+        });
+    },
+
+    async placeOrder(token, requestId, body) {
+        return apiRequest(`/supply/requests/${encodeURIComponent(requestId)}/place-order`, {
             method: "POST",
             token,
             body,

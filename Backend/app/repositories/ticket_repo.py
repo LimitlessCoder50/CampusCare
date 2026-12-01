@@ -11,6 +11,12 @@ def _norm_place(value: str) -> str:
     return _WS_RE.sub(" ", value.strip()).lower()
 
 
+_TICKET_COLS = (
+    "id,ticket_code,reporter_id,assigned_to,category_id,building,room,asset,description,"
+    "status,photo_url,resolution_photo_url,resolution_notes,reporter_rating,created_at,updated_at,resolved_at"
+)
+
+
 class TicketRepository:
     """Data access for campus asset tickets and chronological status updates."""
 
@@ -21,13 +27,13 @@ class TicketRepository:
         return await self._db.insert("tickets", payload)
 
     async def get_by_id(self, ticket_id: str) -> dict[str, Any] | None:
-        return await self._db.select_one("tickets", filters={"id": f"eq.{ticket_id}"})
+        return await self._db.select_one("tickets", columns=_TICKET_COLS, filters={"id": f"eq.{ticket_id}"})
 
     async def list_by_ids(self, ticket_ids: list[str]) -> list[dict[str, Any]]:
         unique = [tid for tid in dict.fromkeys(ticket_ids) if tid]
         if not unique:
             return []
-        return await self._db.select("tickets", filters={"id": f"in.({','.join(unique)})"})
+        return await self._db.select("tickets", columns=_TICKET_COLS, filters={"id": f"in.({','.join(unique)})"})
 
     async def list_all(
         self,

@@ -22,7 +22,7 @@ import {
     showToast,
 } from "../core/ui.js?v=20261125a";
 import { authService } from "../services/auth.service.js";
-import { maintenanceService } from "../services/maintenance.service.js";
+import { maintenanceService } from "../services/maintenance.service.js?v=20261130b";
 
 const STATUS_LABELS = {
     pending: "Pending",
@@ -63,6 +63,9 @@ const state = {
     selectedProofFile: null,
     proofPreviewUrl: null,
     supplyCatalog: null,
+    readyToClaim: [],
+    notifiedClaimIds: new Set(),
+    notifiedDeclinedIds: new Set(),
 };
 
 function formatDateTime(iso) {
@@ -208,7 +211,13 @@ function createQueueRow(ticket) {
     colStatus.appendChild(makeStatusBadge(ticket.status, ticket.is_reopened));
     if (ticket.procurement_label) {
         const procBadge = document.createElement("span");
-        procBadge.className = "badge rounded-pill text-bg-light border text-secondary mt-1 d-inline-block";
+        const isReadyClaim = ticket.procurement_status === "issued";
+        const isDeclined = ticket.procurement_status === "supply_rejected" || ticket.procurement_status === "budget_rejected";
+        procBadge.className = isReadyClaim
+            ? "badge rounded-pill text-bg-success mt-1 d-inline-block"
+            : isDeclined
+                ? "badge rounded-pill text-bg-danger mt-1 d-inline-block"
+                : "badge rounded-pill text-bg-light border text-secondary mt-1 d-inline-block";
         procBadge.textContent = ticket.procurement_label;
         colStatus.appendChild(procBadge);
     }
@@ -219,6 +228,10 @@ function createQueueRow(ticket) {
 
     const colAction = document.createElement("div");
     colAction.className = "queue-col-action text-end";
+
+    const readyClaim = !ticket.can_claim
+        ? state.readyToClaim.find((item) => item.ticket_id === ticket.id)
+        : null;
 
     if (ticket.can_claim) {
         const claimBtn = document.createElement("button");
@@ -235,6 +248,20 @@ function createQueueRow(ticket) {
             await handleClaim(ticket.id, claimBtn);
         });
         colAction.appendChild(claimBtn);
+    } else if (readyClaim) {
+        const claimedBtn = document.createElement("button");
+        claimedBtn.type = "button";
+        claimedBtn.className = "btn-queue-claim";
+        const icon = document.createElement("i");
+        icon.className = "bi bi-check2-circle";
+        const label = document.createElement("span");
+        label.textContent = "Claimed";
+        claimedBtn.append(icon, document.createTextNode(" "), label);
+        claimedBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            await handleConfirmPartsClaim(readyClaim.id, claimedBtn, { buttonLabel: "Claimed" });
+        });
+        colAction.appendChild(claimedBtn);
     } else {
         const viewBtn = document.createElement("button");
         viewBtn.type = "button";
@@ -360,6 +387,8 @@ async function loadMyWork({ silent = false } = {}) {
             search: state.myWorkSearch,
         });
         renderQueueStats(res.stats || {});
+        syncReadyToClaim(res.ready_to_claim || []);
+        syncDeclinedRequests(res.declined_requests || []);
         state.myWorkTickets = res.tickets || [];
         renderMyWorkRows(state.myWorkTickets);
     } catch (err) {
@@ -427,6 +456,9 @@ function createReopenedCard(ticket) {
     updated.textContent = `Last updated ${formatDateTime(ticket.updated_at)}`;
 
     const actionWrap = document.createElement("div");
+    const readyClaim = !ticket.can_claim
+        ? state.readyToClaim.find((item) => item.ticket_id === ticket.id)
+        : null;
     if (ticket.can_claim) {
         const claimBtn = document.createElement("button");
         claimBtn.type = "button";
@@ -442,6 +474,20 @@ function createReopenedCard(ticket) {
             await handleClaim(ticket.id, claimBtn);
         });
         actionWrap.appendChild(claimBtn);
+    } else if (readyClaim) {
+        const claimedBtn = document.createElement("button");
+        claimedBtn.type = "button";
+        claimedBtn.className = "btn-queue-claim";
+        const icon = document.createElement("i");
+        icon.className = "bi bi-check2-circle";
+        const label = document.createElement("span");
+        label.textContent = "Claimed";
+        claimedBtn.append(icon, document.createTextNode(" "), label);
+        claimedBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            await handleConfirmPartsClaim(readyClaim.id, claimedBtn, { buttonLabel: "Claimed" });
+        });
+        actionWrap.appendChild(claimedBtn);
     } else {
         const viewBtn = document.createElement("button");
         viewBtn.type = "button";
@@ -498,6 +544,8 @@ async function loadReopenedWork({ silent = false } = {}) {
             search: state.reopenedSearch,
         });
         renderQueueStats(res.stats || {});
+        syncReadyToClaim(res.ready_to_claim || []);
+        syncDeclinedRequests(res.declined_requests || []);
         state.reopenedTickets = res.tickets || [];
         renderReopenedCards(state.reopenedTickets);
     } catch (err) {
@@ -590,6 +638,8 @@ async function loadQueue({ silent = false } = {}) {
         state.isAvailable = res.is_available !== false;
         renderQueueStats(res.stats || {});
         renderSpecialtiesBar(res.specialties || []);
+        syncReadyToClaim(res.ready_to_claim || []);
+        syncDeclinedRequests(res.declined_requests || []);
 
         state.queueTickets = res.tickets || [];
         renderQueueRows(state.queueTickets);
@@ -599,6 +649,64 @@ async function loadQueue({ silent = false } = {}) {
         }
     } finally {
         state.queueInFlight = false;
+    }
+}
+
+async function refreshActiveTicketViews() {
+    if (state.activeView === "viewMyWork") {
+        await loadMyWork({ silent: true });
+    } else if (state.activeView === "viewReopened") {
+        await loadReopenedWork({ silent: true });
+    } else {
+        await loadQueue({ silent: true });
+    }
+}
+
+function syncReadyToClaim(items) {
+    state.readyToClaim = items || [];
+    state.readyToClaim.forEach((item) => {
+        if (!state.notifiedClaimIds.has(item.id)) {
+            state.notifiedClaimIds.add(item.id);
+            showToast(`${item.request_code} (${item.item_name}) is ready to be claimed from Supply Office.`, "success");
+        }
+    });
+}
+
+function syncDeclinedRequests(items) {
+    (items || []).forEach((item) => {
+        if (!state.notifiedDeclinedIds.has(item.id)) {
+            state.notifiedDeclinedIds.add(item.id);
+            const noteText = item.supply_remarks ? ` Note: ${item.supply_remarks}` : "";
+            showToast(
+                `${item.request_code} (${item.item_name}) was declined by Supply Office.${noteText} You can submit a new request.`,
+                "error"
+            );
+        }
+    });
+}
+
+async function handleConfirmPartsClaim(requestId, btnEl, { reopenTicketId = null, buttonLabel = "Claimed" } = {}) {
+    setButtonLoading(btnEl, true, buttonLabel);
+    try {
+        const updated = await maintenanceService.confirmPartsClaim(state.session.accessToken, requestId);
+        showToast("Claim confirmed! Work has automatically resumed.", "success");
+        emitLiveSync("tickets");
+        await refreshActiveTicketViews();
+
+        const modalEl = document.getElementById("maintTicketModal");
+        const targetTicketId = reopenTicketId || (state.activeTicket?.id === updated.ticket_id && modalEl?.classList.contains("show") ? updated.ticket_id : null);
+        if (targetTicketId) {
+            const fresh = await maintenanceService.getTicketDetail(state.session.accessToken, targetTicketId);
+            populateTicketModal(fresh);
+        }
+    } catch (err) {
+        if (reopenTicketId) {
+            showFeedback("mtActionFeedback", err.message || "Unable to confirm claim.", "error");
+        } else {
+            showToast(err.message || "Unable to confirm claim.", "error");
+        }
+    } finally {
+        setButtonLoading(btnEl, false, buttonLabel);
     }
 }
 
@@ -667,7 +775,10 @@ function populateTicketModal(detail) {
     statusWrap.appendChild(makeStatusBadge(detail.status, detail.is_reopened));
     if (detail.procurement_label) {
         const procPill = document.createElement("span");
-        procPill.className = "badge rounded-pill text-bg-light border text-secondary ms-1";
+        const isDeclined = detail.procurement_status === "supply_rejected" || detail.procurement_status === "budget_rejected";
+        procPill.className = isDeclined
+            ? "badge rounded-pill text-bg-danger ms-1"
+            : "badge rounded-pill text-bg-light border text-secondary ms-1";
         procPill.textContent = detail.procurement_label;
         statusWrap.appendChild(procPill);
     }
@@ -813,10 +924,13 @@ function populateTicketModal(detail) {
 
 const PROCUREMENT_LABELS = {
     pending_supply: "Pending Supply Review",
-    issued: "Parts Issued",
+    issued: "Ready to Claim",
+    claimed: "Claimed by Maintenance",
     awaiting_budget: "Awaiting Budget Approval",
+    budget_approved: "Budget Approved (Awaiting Order)",
     ordered: "Ordered (Awaiting Delivery)",
     arrived: "Arrived at Supply Office",
+    supply_rejected: "Declined by Supply",
     budget_rejected: "Budget Declined",
     cancelled: "Cancelled",
 };
@@ -845,8 +959,8 @@ function renderProcurementRequests(requests) {
         title.textContent = `${req.request_code} · ${req.item_name} (×${req.quantity}) · ${typeLabel}`;
 
         const badge = document.createElement("span");
-        const isDeclined = req.status === "budget_rejected";
-        const isReady = req.status === "issued" || req.status === "arrived";
+        const isDeclined = req.status === "budget_rejected" || req.status === "supply_rejected";
+        const isReady = req.status === "issued" || req.status === "claimed" || req.status === "arrived";
         badge.className = `badge rounded-pill ${
             isDeclined ? "text-bg-danger" : isReady ? "text-bg-success" : "text-bg-warning"
         }`;
@@ -859,11 +973,62 @@ function renderProcurementRequests(requests) {
         if (req.po_reference) notes.push(`PO: ${req.po_reference}`);
         if (req.supply_remarks) notes.push(`Supply: ${req.supply_remarks}`);
         if (req.budget_remarks) notes.push(`Budget: ${req.budget_remarks}`);
+        if (req.status === "claimed" && req.claimed_at) {
+            notes.push(`Claimed ${formatDateTime(req.claimed_at)}`);
+        }
         if (notes.length) {
             const sub = document.createElement("div");
-            sub.className = "text-muted";
+            sub.className = req.status === "supply_rejected" ? "text-danger-emphasis" : "text-muted";
             sub.textContent = notes.join(" · ");
             item.appendChild(sub);
+        }
+        if (
+            req.status === "supply_rejected" &&
+            state.activeTicket?.is_claimed_by_me &&
+            ["in_progress", "on_hold"].includes(state.activeTicket?.status)
+        ) {
+            const actionRow = document.createElement("div");
+            actionRow.className = "mt-2 pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2";
+
+            const hint = document.createElement("span");
+            hint.className = "text-danger-emphasis fw-semibold";
+            hint.textContent = "Declined by Supply Office — you can submit a revised request:";
+
+            const retryBtn = document.createElement("button");
+            retryBtn.type = "button";
+            retryBtn.className = "btn btn-outline-primary btn-sm fw-semibold";
+            retryBtn.innerHTML = `<i class="bi bi-arrow-repeat me-1"></i> Request Again`;
+            retryBtn.addEventListener("click", () => {
+                showActionTab("parts");
+                const nameEl = document.getElementById("mtPartItemName");
+                nameEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+                nameEl?.focus();
+            });
+
+            actionRow.append(hint, retryBtn);
+            item.appendChild(actionRow);
+        }
+        if (req.status === "issued" && state.activeTicket?.is_claimed_by_me) {
+            const actionRow = document.createElement("div");
+            actionRow.className = "mt-2 pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2";
+
+            const hint = document.createElement("span");
+            hint.className = "text-success-emphasis fw-semibold";
+            hint.textContent = "Ready at Supply Office — confirm after pickup to resume work:";
+
+            const confirmBtn = document.createElement("button");
+            confirmBtn.type = "button";
+            confirmBtn.className = "btn btn-success btn-sm fw-semibold";
+            confirmBtn.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Confirm Claim &amp; Resume Work`;
+            confirmBtn.addEventListener("click", () =>
+                handleConfirmPartsClaim(req.id, confirmBtn, {
+                    reopenTicketId: state.activeTicket.id,
+                    buttonLabel: "Confirm Claim & Resume Work",
+                })
+            );
+
+            actionRow.append(hint, confirmBtn);
+            item.appendChild(actionRow);
         }
         list.appendChild(item);
     });
@@ -887,32 +1052,7 @@ function populatePartsSelectors() {
     const catalog = state.supplyCatalog;
     if (!catalog) return;
 
-    const partType = document.getElementById("mtPartType")?.value || "spare_part";
-    const catSelect = document.getElementById("mtCatalogSelect");
     const deptSelect = document.getElementById("mtPartDepartment");
-
-    if (catSelect) {
-        catSelect.innerHTML = `<option value="">Custom / unlisted item…</option>`;
-        if (partType === "asset_replacement") {
-            (catalog.assets || []).forEach((asset) => {
-                const opt = document.createElement("option");
-                opt.value = `asset:${asset.id}`;
-                opt.textContent = `${asset.asset_tag} — ${asset.name} (${asset.building || "Campus"})`;
-                opt.dataset.name = asset.name;
-                if (asset.department_id) opt.dataset.departmentId = String(asset.department_id);
-                catSelect.appendChild(opt);
-            });
-        } else {
-            (catalog.parts || []).forEach((part) => {
-                const opt = document.createElement("option");
-                opt.value = `part:${part.id}`;
-                opt.textContent = `${part.sku} — ${part.name} (Stock: ${part.quantity_on_hand} ${part.unit})`;
-                opt.dataset.name = part.name;
-                catSelect.appendChild(opt);
-            });
-        }
-    }
-
     if (deptSelect && deptSelect.options.length <= 1) {
         (catalog.departments || []).forEach((dept) => {
             const opt = document.createElement("option");
@@ -981,27 +1121,11 @@ function initModalHandlers() {
     document.getElementById("tabBtnParts")?.addEventListener("click", () => showActionTab("parts"));
     document.getElementById("btnCancelPartsTab")?.addEventListener("click", () => showActionTab("resolve"));
 
-    document.getElementById("mtPartType")?.addEventListener("change", () => {
-        populatePartsSelectors();
-    });
-
-    document.getElementById("mtCatalogSelect")?.addEventListener("change", function () {
-        const selected = this.options[this.selectedIndex];
-        if (!selected || !this.value) return;
-        if (selected.dataset.name) {
-            document.getElementById("mtPartItemName").value = selected.dataset.name;
-        }
-        if (selected.dataset.departmentId) {
-            document.getElementById("mtPartDepartment").value = selected.dataset.departmentId;
-        }
-    });
-
     document.getElementById("btnSubmitPartsRequest")?.addEventListener("click", async function () {
         if (!state.activeTicket) return;
         hideFeedback("mtActionFeedback");
         const prevStatus = state.activeTicket.status;
         const requestType = document.getElementById("mtPartType").value;
-        const catalogVal = document.getElementById("mtCatalogSelect").value;
         const itemName = document.getElementById("mtPartItemName").value.trim();
         const quantity = Number.parseInt(document.getElementById("mtPartQuantity").value, 10);
         const departmentVal = document.getElementById("mtPartDepartment").value;
@@ -1025,8 +1149,8 @@ function initModalHandlers() {
             item_name: itemName,
             quantity,
             justification,
-            spare_part_id: catalogVal.startsWith("part:") ? catalogVal.slice(5) : null,
-            asset_id: catalogVal.startsWith("asset:") ? catalogVal.slice(6) : null,
+            spare_part_id: null,
+            asset_id: null,
             department_id: departmentVal ? Number.parseInt(departmentVal, 10) : null,
         };
 

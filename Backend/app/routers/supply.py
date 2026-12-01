@@ -1,7 +1,7 @@
 """Supply Office REST API routes: requests workflow, inventory, assets & warranties."""
 
 from typing import Annotated
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 
 from app.core.dependencies import (
     get_budget_repo,
@@ -21,14 +21,17 @@ from app.schemas.supply import (
     AssetUpdateRequest,
     InventoryTransactionResponse,
     PartsRequestArriveRequest,
+    PartsRequestDeclineRequest,
     PartsRequestEscalateBudgetRequest,
     PartsRequestIssueRequest,
+    PartsRequestPlaceOrderRequest,
     PartsRequestSummary,
     SparePartCreateRequest,
     SparePartResponse,
     SparePartUpdateRequest,
     StockAdjustRequest,
     SupplyDashboardResponse,
+    SupplyDirectRequestCreate,
     WarrantyStatus,
 )
 from app.services.supply_service import SupplyService
@@ -180,15 +183,56 @@ async def update_asset(
 # ── Parts Requests Processing ───────────────────────────────────────────────
 
 
+@router.post("/requests", response_model=PartsRequestSummary, status_code=201)
+async def create_direct_supply_request(
+    payload: SupplyDirectRequestCreate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    staff: Annotated[ActorProfileResponse, Depends(get_current_supply_office)],
+    supply_service: Annotated[SupplyService, Depends(get_supply_service)],
+) -> PartsRequestSummary:
+    return await supply_service.create_direct_request(
+        staff,
+        payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
+
+
 @router.post("/requests/{request_id}/issue", response_model=PartsRequestSummary)
 async def issue_parts_request(
     request_id: str,
     payload: PartsRequestIssueRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     staff: Annotated[ActorProfileResponse, Depends(get_current_supply_office)],
     supply_service: Annotated[SupplyService, Depends(get_supply_service)],
 ) -> PartsRequestSummary:
-    return await supply_service.issue_parts_request(staff, request_id, payload, ip_address=_client_ip(request))
+    return await supply_service.issue_parts_request(
+        staff,
+        request_id,
+        payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
+
+
+@router.post("/requests/{request_id}/decline", response_model=PartsRequestSummary)
+async def decline_parts_request(
+    request_id: str,
+    payload: PartsRequestDeclineRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    staff: Annotated[ActorProfileResponse, Depends(get_current_supply_office)],
+    supply_service: Annotated[SupplyService, Depends(get_supply_service)],
+) -> PartsRequestSummary:
+    return await supply_service.decline_parts_request(
+        staff,
+        request_id,
+        payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
 
 
 @router.post("/requests/{request_id}/request-budget", response_model=PartsRequestSummary)
@@ -196,10 +240,28 @@ async def request_budget_for_parts(
     request_id: str,
     payload: PartsRequestEscalateBudgetRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     staff: Annotated[ActorProfileResponse, Depends(get_current_supply_office)],
     supply_service: Annotated[SupplyService, Depends(get_supply_service)],
 ) -> PartsRequestSummary:
-    return await supply_service.escalate_to_budget(staff, request_id, payload, ip_address=_client_ip(request))
+    return await supply_service.escalate_to_budget(
+        staff,
+        request_id,
+        payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
+
+
+@router.post("/requests/{request_id}/place-order", response_model=PartsRequestSummary)
+async def place_parts_order(
+    request_id: str,
+    payload: PartsRequestPlaceOrderRequest,
+    request: Request,
+    staff: Annotated[ActorProfileResponse, Depends(get_current_supply_office)],
+    supply_service: Annotated[SupplyService, Depends(get_supply_service)],
+) -> PartsRequestSummary:
+    return await supply_service.place_order(staff, request_id, payload, ip_address=_client_ip(request))
 
 
 @router.post("/requests/{request_id}/mark-arrived", response_model=PartsRequestSummary)
@@ -207,10 +269,17 @@ async def mark_parts_arrived(
     request_id: str,
     payload: PartsRequestArriveRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     staff: Annotated[ActorProfileResponse, Depends(get_current_supply_office)],
     supply_service: Annotated[SupplyService, Depends(get_supply_service)],
 ) -> PartsRequestSummary:
-    return await supply_service.mark_request_arrived(staff, request_id, payload, ip_address=_client_ip(request))
+    return await supply_service.mark_request_arrived(
+        staff,
+        request_id,
+        payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
 
 
 @router.patch("/profile", response_model=ActorProfileResponse)

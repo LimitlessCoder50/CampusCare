@@ -182,6 +182,7 @@ async def request_parts_or_replacement(
     ticket_id: str,
     payload: PartsRequestCreateRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     personnel: Annotated[ActorProfileResponse, Depends(get_current_maintenance)],
     supply_service: Annotated[SupplyService, Depends(get_supply_service)],
 ) -> PartsRequestSummary:
@@ -189,5 +190,20 @@ async def request_parts_or_replacement(
         personnel,
         ticket_id,
         payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
+
+
+@router.post("/parts-requests/{request_id}/confirm-claim", response_model=PartsRequestSummary)
+async def confirm_parts_claim(
+    request_id: str,
+    request: Request,
+    personnel: Annotated[ActorProfileResponse, Depends(get_current_maintenance)],
+    supply_service: Annotated[SupplyService, Depends(get_supply_service)],
+) -> PartsRequestSummary:
+    return await supply_service.confirm_parts_claim(
+        personnel,
+        request_id,
         ip_address=_client_ip(request),
     )

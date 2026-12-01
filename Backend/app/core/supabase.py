@@ -15,9 +15,10 @@ from app.core.exceptions import (
     ValidationError,
 )
 
-# Per-event-loop persistent HTTP connection pools & short-TTL token cache
+# Per-event-loop persistent HTTP connection pools, short-TTL token cache, and single-flight coalescing
 _HTTP_POOLS: dict[tuple[int, str], httpx.AsyncClient] = {}
 _TOKEN_USER_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_TOKEN_INFLIGHT: dict[tuple[int, str, str], asyncio.Future[dict[str, Any]]] = {}
 _TOKEN_CACHE_TTL_SECONDS = 30.0
 _TOKEN_CACHE_MAX = 512
 
@@ -41,6 +42,23 @@ def _get_shared_client(base_url: str) -> httpx.AsyncClient:
         )
         _HTTP_POOLS[key] = client
     return client
+
+
+def warmup_shared_client(base_url: str) -> None:
+    """Eagerly initialize the shared httpx.AsyncClient at app startup."""
+    cleaned = (base_url or "").rstrip("/")
+    if cleaned:
+        _get_shared_client(cleaned)
+
+
+async def close_shared_clients() -> None:
+    """Close all shared httpx.AsyncClient pools for the current event loop on shutdown."""
+    loop_id = id(asyncio.get_running_loop())
+    keys = [k for k in list(_HTTP_POOLS.keys()) if k[0] == loop_id]
+    for k in keys:
+        client = _HTTP_POOLS.pop(k, None)
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
 
 class SupabaseGateway:
@@ -310,23 +328,40 @@ class SupabaseGateway:
         if cached and cached[0] > now:
             return dict(cached[1])
 
-        resp = await self._request(
-            "GET",
-            "/auth/v1/user",
-            headers=self._anon_headers(access_token=access_token),
-        )
-        if resp.status_code in (401, 403):
-            _TOKEN_USER_CACHE.pop(cache_key, None)
-            raise AuthenticationError("Session expired or invalid token.")
-        if resp.status_code >= 400:
-            raise ExternalServiceError(
-                f"Token verification failed: {self._extract_error_message(resp)}"
+        loop = asyncio.get_running_loop()
+        inflight_key = (id(loop), self._base_url, token_hash)
+        existing_fut = _TOKEN_INFLIGHT.get(inflight_key)
+        if existing_fut is not None:
+            return dict(await existing_fut)
+
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        _TOKEN_INFLIGHT[inflight_key] = fut
+        try:
+            resp = await self._request(
+                "GET",
+                "/auth/v1/user",
+                headers=self._anon_headers(access_token=access_token),
             )
-        user_data = resp.json()
-        if len(_TOKEN_USER_CACHE) >= _TOKEN_CACHE_MAX:
-            _TOKEN_USER_CACHE.clear()
-        _TOKEN_USER_CACHE[cache_key] = (now + _TOKEN_CACHE_TTL_SECONDS, user_data)
-        return dict(user_data)
+            if resp.status_code in (401, 403):
+                _TOKEN_USER_CACHE.pop(cache_key, None)
+                raise AuthenticationError("Session expired or invalid token.")
+            if resp.status_code >= 400:
+                raise ExternalServiceError(
+                    f"Token verification failed: {self._extract_error_message(resp)}"
+                )
+            user_data = resp.json()
+            if len(_TOKEN_USER_CACHE) >= _TOKEN_CACHE_MAX:
+                _TOKEN_USER_CACHE.clear()
+            _TOKEN_USER_CACHE[cache_key] = (time.monotonic() + _TOKEN_CACHE_TTL_SECONDS, user_data)
+            if not fut.done():
+                fut.set_result(user_data)
+            return dict(user_data)
+        except BaseException as exc:
+            if not fut.done():
+                fut.set_exception(exc)
+            raise
+        finally:
+            _TOKEN_INFLIGHT.pop(inflight_key, None)
 
     async def admin_create_user(
         self,

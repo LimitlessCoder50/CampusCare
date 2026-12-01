@@ -33,12 +33,28 @@ class MaintenanceTicketDetail(MaintenanceTicketSummary):
     parts_requests: list[PartsRequestSummary] = Field(default_factory=list)
 
 
+class ReadyToClaimItem(BaseModel):
+    """Issued spare part or replacement asset awaiting technician pickup confirmation."""
+
+    id: str
+    request_code: str
+    ticket_id: str
+    ticket_code: str
+    ticket_asset: str
+    item_name: str
+    quantity: int
+    request_type: str
+    supply_remarks: str | None = None
+    issued_at: str | None = None
+
+
 class MaintenanceDashboardStats(BaseModel):
     available_queue: int = 0
     my_in_progress: int = 0
     my_on_hold: int = 0
     my_resolved: int = 0
     reopened_count: int = 0
+    ready_to_claim_count: int = 0
     total_visible: int = 0
 
 
@@ -47,6 +63,8 @@ class MaintenanceQueueResponse(BaseModel):
     is_available: bool
     specialties: list[CategoryBadge] = Field(default_factory=list)
     tickets: list[MaintenanceTicketSummary] = Field(default_factory=list)
+    ready_to_claim: list[ReadyToClaimItem] = Field(default_factory=list)
+    declined_requests: list[ReadyToClaimItem] = Field(default_factory=list)
 
 
 class MaintenanceStatusUpdateRequest(BaseModel):

@@ -63,5 +63,12 @@ export const maintenanceService = {
             body: payload,
         });
     },
+
+    async confirmPartsClaim(token, requestId) {
+        return apiRequest(`/maintenance/parts-requests/${encodeURIComponent(requestId)}/confirm-claim`, {
+            method: "POST",
+            token,
+        });
+    },
 };
 

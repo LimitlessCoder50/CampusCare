@@ -72,7 +72,7 @@ cd "CampusCare V1"
    1. `Backend/sql/01_schema.sql`
    2. `Backend/sql/02_rls_policies.sql`
    3. `Backend/sql/03_seed_data.sql`
-   - *(Upgrading an existing database? Run `Backend/sql/04_supply_budget_expansion.sql` instead of re-running `01`–`03`.)*
+   - *(Upgrading an existing database? Run `Backend/sql/04_supply_budget_expansion.sql` instead of re-running `01`–`03`, `Backend/sql/05_supply_office_ordering.sql` for Supply Office ordering, `Backend/sql/06_asset_arrival_fields.sql` for asset brand & seller contact fields, `Backend/sql/07_parts_claim_confirmation.sql` for Maintenance claim confirmation, `Backend/sql/08_optional_asset_department.sql` for optional asset department registration, `Backend/sql/09_supply_direct_requests.sql` for standalone Supply Office stock/asset requests, and `Backend/sql/10_optional_asset_location.sql` for optional asset building & room.)*
 2. In **Authentication -> Providers -> Google**, enable Google OAuth and add `http://127.0.0.1:5500/users/login.html` (or your frontend origin) to **Redirect URLs**.
 3. Create your initial Admin user in **Authentication -> Users**, then run the `INSERT INTO public.admins ...` snippet at the bottom of `Backend/sql/03_seed_data.sql`.
 
@@ -119,6 +119,8 @@ Open any portal using `127.0.0.1` so Google OAuth matches your Supabase Redirect
 - **Administrator Portal:** `http://127.0.0.1:5500/admin/login.html`
 
 > **Onboarding Supply & Budget Office Staff:** Just like Maintenance personnel, Supply Office and Budget Office accounts do not have public self-registration. Sign in to the **Administrator Portal** (`http://127.0.0.1:5500/admin/login.html`), open **Users → Invite Staff**, select `Supply Office` or `Budget Office`, and enter the staff email. Open the activation link sent to their email (or printed in the backend terminal when `EMAIL_PROVIDER=console`) to set their password at `/supply-office/setup-password.html` or `/budget-office/setup-password.html`.
+>
+> **Procurement Workflow:** Maintenance submits parts or replacement requests to the **Supply Office**. If an item requires department funds, Supply Office escalates the quotation to the **Budget Office**, which approves or declines based on remaining department budget. Once budget is approved, **Supply Office** places the order, records delivery arrival, and issues the item to Maintenance.
 
 ---
 

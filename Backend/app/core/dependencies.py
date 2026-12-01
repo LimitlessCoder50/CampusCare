@@ -1,8 +1,9 @@
 """FastAPI dependency injection wiring and role-based access control guards."""
 
+import asyncio
 import hashlib
 import time
-from typing import Annotated
+from typing import Annotated, Any
 from fastapi import Depends
 
 from app.core.config import Settings, get_settings
@@ -37,10 +38,24 @@ from app.services.supply_service import SupplyService
 from app.services.ticket_service import TicketService
 
 
+_SUPABASE_GATEWAYS: dict[tuple[str, str, str], SupabaseGateway] = {}
+
+
 def get_supabase_gateway(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> SupabaseGateway:
-    return SupabaseGateway(settings)
+    key = (
+        settings.supabase_url.rstrip("/"),
+        settings.supabase_anon_key,
+        settings.supabase_service_role_key,
+    )
+    gw = _SUPABASE_GATEWAYS.get(key)
+    if gw is None:
+        if len(_SUPABASE_GATEWAYS) > 16:
+            _SUPABASE_GATEWAYS.clear()
+        gw = SupabaseGateway(settings)
+        _SUPABASE_GATEWAYS[key] = gw
+    return gw
 
 
 def get_email_provider(
@@ -225,6 +240,9 @@ def get_budget_service(
     ticket_repo: Annotated[TicketRepository, Depends(get_ticket_repo)],
     office_repo: Annotated[OfficeRepository, Depends(get_office_repo)],
     maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
+    category_repo: Annotated[CategoryRepository, Depends(get_category_repo)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repo)],
+    storage: Annotated[StorageProvider, Depends(get_storage_provider)],
     email_provider: Annotated[EmailProvider, Depends(get_email_provider)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
 ) -> BudgetService:
@@ -235,6 +253,9 @@ def get_budget_service(
         ticket_repo=ticket_repo,
         office_repo=office_repo,
         maintenance_repo=maintenance_repo,
+        category_repo=category_repo,
+        user_repo=user_repo,
+        storage=storage,
         email_provider=email_provider,
         audit_service=audit_service,
     )
@@ -299,7 +320,8 @@ def get_auth_service(
 # ── RBAC Actors (Enforcing Separate Tables) ─────────────────────────────────
 
 _ACTOR_CACHE: dict[tuple[str, str | None, str], tuple[float, ActorProfileResponse]] = {}
-_ACTOR_CACHE_TTL = 15.0
+_ACTOR_INFLIGHT: dict[tuple[int, str, str | None, str], asyncio.Future[ActorProfileResponse]] = {}
+_ACTOR_CACHE_TTL = 60.0
 
 
 def invalidate_actor_cache(actor_id: str | None = None) -> None:
@@ -325,47 +347,73 @@ async def _resolve_actor(
 ) -> ActorProfileResponse:
     use_cache = type(db) is SupabaseGateway
     cache_key: tuple[str, str | None, str] | None = None
+    inflight_key: tuple[int, str, str | None, str] | None = None
+    fut: asyncio.Future[ActorProfileResponse] | None = None
     if use_cache:
         tok_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         cache_key = (db._base_url, expected_role, tok_hash)
         cached = _ACTOR_CACHE.get(cache_key)
         if cached and cached[0] > time.monotonic():
             return cached[1]
+        loop = asyncio.get_running_loop()
+        inflight_key = (id(loop), db._base_url, expected_role, tok_hash)
+        existing_fut = _ACTOR_INFLIGHT.get(inflight_key)
+        if existing_fut is not None:
+            return await existing_fut
+        fut = loop.create_future()
+        _ACTOR_INFLIGHT[inflight_key] = fut
 
-    auth_user = await db.get_user_from_token(token)
-    user_id = str(auth_user.get("id") or "")
-    if not user_id:
-        raise AuthenticationError("Invalid authentication token.")
+    try:
+        auth_user = await db.get_user_from_token(token)
+        user_id = str(auth_user.get("id") or "")
+        if not user_id:
+            raise AuthenticationError("Invalid authentication token.")
 
-    candidates: list[tuple[PortalRole, dict | None]] = []
-    if expected_role is None or expected_role == "user":
-        candidates.append(("user", await user_repo.get_by_id(user_id)))
-    if expected_role is None or expected_role == "maintenance":
-        candidates.append(("maintenance", await maintenance_repo.get_by_id(user_id)))
-    if expected_role is None or expected_role == "supply_office":
-        candidates.append(("supply_office", await office_repo.get_by_id("supply_office", user_id)))
-    if expected_role is None or expected_role == "budget_office":
-        candidates.append(("budget_office", await office_repo.get_by_id("budget_office", user_id)))
-    if expected_role is None or expected_role == "admin":
-        candidates.append(("admin", await admin_repo.get_by_id(user_id)))
+        role_lookups: list[tuple[PortalRole, Any]] = []
+        if expected_role is None or expected_role == "user":
+            role_lookups.append(("user", user_repo.get_by_id(user_id)))
+        if expected_role is None or expected_role == "maintenance":
+            role_lookups.append(("maintenance", maintenance_repo.get_by_id(user_id)))
+        if expected_role is None or expected_role == "supply_office":
+            role_lookups.append(("supply_office", office_repo.get_by_id("supply_office", user_id)))
+        if expected_role is None or expected_role == "budget_office":
+            role_lookups.append(("budget_office", office_repo.get_by_id("budget_office", user_id)))
+        if expected_role is None or expected_role == "admin":
+            role_lookups.append(("admin", admin_repo.get_by_id(user_id)))
 
-    for role, row in candidates:
-        if row is not None:
-            if not row.get("is_active", True):
-                raise AuthorizationError("Account has been deactivated.", code="ACCOUNT_DISABLED")
-            profile = await auth_service.build_actor_profile(role, row)
-            if use_cache and cache_key is not None:
-                if len(_ACTOR_CACHE) > 512:
-                    _ACTOR_CACHE.clear()
-                _ACTOR_CACHE[cache_key] = (time.monotonic() + _ACTOR_CACHE_TTL, profile)
-            return profile
-
-    if expected_role is not None:
-        raise AuthorizationError(
-            f"Access restricted: {expected_role} privileges required.",
-            code="ROLE_FORBIDDEN",
+        rows = (
+            await asyncio.gather(*(coro for _, coro in role_lookups))
+            if len(role_lookups) > 1
+            else [await role_lookups[0][1]]
         )
-    raise AuthorizationError("No active CampusCare account record found.")
+        candidates = [(role, row) for (role, _), row in zip(role_lookups, rows)]
+
+        for role, row in candidates:
+            if row is not None:
+                if not row.get("is_active", True):
+                    raise AuthorizationError("Account has been deactivated.", code="ACCOUNT_DISABLED")
+                profile = await auth_service.build_actor_profile(role, row)
+                if use_cache and cache_key is not None:
+                    if len(_ACTOR_CACHE) > 512:
+                        _ACTOR_CACHE.clear()
+                    _ACTOR_CACHE[cache_key] = (time.monotonic() + _ACTOR_CACHE_TTL, profile)
+                if fut is not None and not fut.done():
+                    fut.set_result(profile)
+                return profile
+
+        if expected_role is not None:
+            raise AuthorizationError(
+                f"Access restricted: {expected_role} privileges required.",
+                code="ROLE_FORBIDDEN",
+            )
+        raise AuthorizationError("No active CampusCare account record found.")
+    except BaseException as exc:
+        if fut is not None and not fut.done():
+            fut.set_exception(exc)
+        raise
+    finally:
+        if inflight_key is not None:
+            _ACTOR_INFLIGHT.pop(inflight_key, None)
 
 
 async def get_current_any_actor(

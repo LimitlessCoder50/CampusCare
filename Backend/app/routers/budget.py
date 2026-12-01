@@ -1,7 +1,7 @@
 """Budget Office REST API routes: department asset budget allocations & procurement approvals."""
 
 from typing import Annotated
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 
 from app.core.dependencies import (
     get_budget_repo,
@@ -12,7 +12,7 @@ from app.core.dependencies import (
 from app.repositories.budget_repo import BudgetRepository
 from app.schemas.auth import ActorProfileResponse
 from app.schemas.budget import (
-    BudgetApproveOrderRequest,
+    BudgetApproveRequest,
     BudgetDashboardResponse,
     BudgetRejectRequest,
     BudgetRequestResponse,
@@ -61,15 +61,22 @@ async def upsert_department_allocation(
     return await budget_service.upsert_department_budget(staff, payload, ip_address=_client_ip(request))
 
 
-@router.post("/requests/{budget_request_id}/approve-order", response_model=BudgetRequestResponse)
-async def approve_and_order_budget_request(
+@router.post("/requests/{budget_request_id}/approve", response_model=BudgetRequestResponse)
+async def approve_budget_request(
     budget_request_id: str,
-    payload: BudgetApproveOrderRequest,
+    payload: BudgetApproveRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     staff: Annotated[ActorProfileResponse, Depends(get_current_budget_office)],
     budget_service: Annotated[BudgetService, Depends(get_budget_service)],
 ) -> BudgetRequestResponse:
-    return await budget_service.approve_and_order(staff, budget_request_id, payload, ip_address=_client_ip(request))
+    return await budget_service.approve_request(
+        staff,
+        budget_request_id,
+        payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
 
 
 @router.post("/requests/{budget_request_id}/reject", response_model=BudgetRequestResponse)
@@ -77,10 +84,17 @@ async def reject_budget_request(
     budget_request_id: str,
     payload: BudgetRejectRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     staff: Annotated[ActorProfileResponse, Depends(get_current_budget_office)],
     budget_service: Annotated[BudgetService, Depends(get_budget_service)],
 ) -> BudgetRequestResponse:
-    return await budget_service.reject_request(staff, budget_request_id, payload, ip_address=_client_ip(request))
+    return await budget_service.reject_request(
+        staff,
+        budget_request_id,
+        payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
 
 
 @router.patch("/profile", response_model=ActorProfileResponse)

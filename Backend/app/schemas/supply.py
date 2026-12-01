@@ -1,5 +1,6 @@
 """Supply Office schemas: spare parts inventory, assets & warranties, and parts requests."""
 
+from datetime import date
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -15,9 +16,13 @@ PartsRequestType = Literal["spare_part", "asset_replacement"]
 PartsRequestStatus = Literal[
     "pending_supply",
     "awaiting_budget",
+    "budget_approved",
     "ordered",
     "arrived",
     "issued",
+    "claimed",
+    "stocked",
+    "supply_rejected",
     "budget_rejected",
     "cancelled",
 ]
@@ -156,12 +161,14 @@ class AssetCreateRequest(BaseModel):
 
     asset_tag: str = Field(min_length=2, max_length=60)
     name: str = Field(min_length=2, max_length=150)
+    brand: str | None = Field(default=None, max_length=100)
     category_id: int = Field(ge=1)
-    department_id: int = Field(ge=1)
-    building: str = Field(min_length=2, max_length=120)
-    room: str = Field(min_length=1, max_length=120)
+    department_id: int | None = Field(default=None, ge=1)
+    building: str | None = Field(default=None, max_length=120)
+    room: str | None = Field(default=None, max_length=120)
     serial_number: str | None = Field(default=None, max_length=100)
     supplier: str | None = Field(default=None, max_length=150)
+    supplier_contact: str | None = Field(default=None, max_length=40)
     purchase_date: str | None = Field(default=None, max_length=30)
     warranty_expires_at: str | None = Field(default=None, max_length=30)
     status: AssetStatus = "active"
@@ -171,12 +178,12 @@ class AssetCreateRequest(BaseModel):
     def _clean_tag(cls, value: str) -> str:
         return clean_required_text(value, min_length=2, label="Asset tag").upper()
 
-    @field_validator("name", "building", "room")
+    @field_validator("name")
     @classmethod
     def _clean_req(cls, value: str) -> str:
         return clean_required_text(value, min_length=1, label="Field")
 
-    @field_validator("serial_number", "supplier", "purchase_date", "warranty_expires_at")
+    @field_validator("building", "room", "brand", "serial_number", "supplier", "supplier_contact", "purchase_date", "warranty_expires_at")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
@@ -186,17 +193,19 @@ class AssetUpdateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     name: str | None = Field(default=None, min_length=2, max_length=150)
+    brand: str | None = Field(default=None, max_length=100)
     category_id: int | None = Field(default=None, ge=1)
     department_id: int | None = Field(default=None, ge=1)
-    building: str | None = Field(default=None, min_length=2, max_length=120)
-    room: str | None = Field(default=None, min_length=1, max_length=120)
+    building: str | None = Field(default=None, max_length=120)
+    room: str | None = Field(default=None, max_length=120)
     serial_number: str | None = Field(default=None, max_length=100)
     supplier: str | None = Field(default=None, max_length=150)
+    supplier_contact: str | None = Field(default=None, max_length=40)
     purchase_date: str | None = Field(default=None, max_length=30)
     warranty_expires_at: str | None = Field(default=None, max_length=30)
     status: AssetStatus | None = None
 
-    @field_validator("serial_number", "supplier", "purchase_date", "warranty_expires_at")
+    @field_validator("building", "room", "brand", "serial_number", "supplier", "supplier_contact", "purchase_date", "warranty_expires_at")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
@@ -206,14 +215,16 @@ class AssetResponse(BaseModel):
     id: str
     asset_tag: str
     name: str
+    brand: str | None = None
     category_id: int
     category_name: str
-    department_id: int
-    department_name: str
-    building: str
-    room: str
+    department_id: int | None = None
+    department_name: str = "Supply Office (Unassigned)"
+    building: str | None = None
+    room: str | None = None
     serial_number: str | None = None
     supplier: str | None = None
+    supplier_contact: str | None = None
     purchase_date: str | None = None
     warranty_expires_at: str | None = None
     warranty_status: WarrantyStatus = "none"
@@ -261,6 +272,17 @@ class PartsRequestIssueRequest(BaseModel):
         return clean_optional_text(value)
 
 
+class PartsRequestDeclineRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    supply_remarks: str | None = Field(default=None, max_length=500)
+
+    @field_validator("supply_remarks")
+    @classmethod
+    def _clean_opt(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
 class PartsRequestEscalateBudgetRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -281,14 +303,105 @@ class PartsRequestEscalateBudgetRequest(BaseModel):
         return clean_optional_text(value)
 
 
+class PartsRequestPlaceOrderRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    order_reference: str = Field(min_length=2, max_length=100)
+    expected_delivery_date: str | None = Field(default=None, max_length=30)
+    supply_remarks: str | None = Field(default=None, max_length=500)
+
+    @field_validator("order_reference")
+    @classmethod
+    def _clean_ref(cls, value: str) -> str:
+        return clean_required_text(value, min_length=2, label="Order / PO reference")
+
+    @field_validator("expected_delivery_date", "supply_remarks")
+    @classmethod
+    def _clean_opt(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
+class SupplyDirectRequestCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    request_type: PartsRequestType = "spare_part"
+    spare_part_id: str | None = None
+    item_name: str = Field(min_length=2, max_length=160)
+    category_id: int | None = Field(default=None, ge=1)
+    unit: str = Field(default="pcs", min_length=1, max_length=30)
+    quantity: int = Field(default=1, ge=1, le=500)
+    department_id: int = Field(ge=1)
+    estimated_cost: float = Field(gt=0, le=10000000)
+    quotation_notes: str = Field(min_length=5, max_length=1000)
+    fiscal_year: int | None = Field(default=None, ge=2020, le=2100)
+
+    @field_validator("item_name")
+    @classmethod
+    def _clean_item(cls, value: str) -> str:
+        return clean_required_text(value, min_length=2, label="Requested item")
+
+    @field_validator("unit")
+    @classmethod
+    def _clean_unit(cls, value: str) -> str:
+        return clean_required_text(value, min_length=1, label="Unit")
+
+    @field_validator("quotation_notes")
+    @classmethod
+    def _clean_quote(cls, value: str) -> str:
+        return clean_required_text(value, min_length=5, label="Quotation / justification notes")
+
+    @field_validator("spare_part_id")
+    @classmethod
+    def _clean_part_id(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
 class PartsRequestArriveRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
+    brand: str | None = Field(default=None, max_length=100)
+    supplier: str | None = Field(default=None, max_length=150)
+    supplier_contact: str | None = Field(default=None, max_length=40)
+    warranty_expires_at: str | None = Field(default=None, max_length=30)
     supply_remarks: str | None = Field(default=None, max_length=500)
     issue_immediately: bool = False
-    update_asset_warranty_expires_at: str | None = Field(default=None, max_length=30)
 
-    @field_validator("supply_remarks", "update_asset_warranty_expires_at")
+    @field_validator("brand")
+    @classmethod
+    def _clean_brand(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        if cleaned is not None and len(cleaned) < 1:
+            raise ValueError("Brand is required.")
+        return cleaned
+
+    @field_validator("supplier")
+    @classmethod
+    def _clean_supplier(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        if cleaned is not None and len(cleaned) < 2:
+            raise ValueError("Seller / Supplier must be at least 2 characters.")
+        return cleaned
+
+    @field_validator("supplier_contact")
+    @classmethod
+    def _clean_contact(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        if cleaned is not None and len(cleaned) < 5:
+            raise ValueError("Contact number must be at least 5 characters.")
+        return cleaned
+
+    @field_validator("warranty_expires_at")
+    @classmethod
+    def _clean_warranty_date(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        if cleaned is None:
+            return None
+        try:
+            return date.fromisoformat(cleaned[:10]).isoformat()
+        except ValueError as exc:
+            raise ValueError("Warranty expiration date must be a valid YYYY-MM-DD date.") from exc
+
+    @field_validator("supply_remarks")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
@@ -312,7 +425,8 @@ class LinkedBudgetSummary(BaseModel):
 class PartsRequestSummary(BaseModel):
     id: str
     request_code: str
-    ticket_id: str
+    is_direct_request: bool = False
+    ticket_id: str | None = None
     ticket_code: str
     ticket_asset: str
     ticket_building: str
@@ -336,6 +450,8 @@ class PartsRequestSummary(BaseModel):
     spare_part_stock: int | None = None
     department_id: int | None = None
     department_name: str | None = None
+    category_id: int | None = None
+    unit: str | None = None
     request_type: PartsRequestType
     item_name: str
     quantity: int
@@ -344,6 +460,7 @@ class PartsRequestSummary(BaseModel):
     supply_remarks: str | None = None
     arrived_at: str | None = None
     issued_at: str | None = None
+    claimed_at: str | None = None
     created_at: str
     budget_request: LinkedBudgetSummary | None = None
 
@@ -351,9 +468,11 @@ class PartsRequestSummary(BaseModel):
 class SupplyDashboardStats(BaseModel):
     pending_supply: int = 0
     awaiting_budget: int = 0
+    budget_approved: int = 0
     ordered: int = 0
     arrived: int = 0
     issued: int = 0
+    stocked: int = 0
     low_stock_parts: int = 0
     total_assets: int = 0
 

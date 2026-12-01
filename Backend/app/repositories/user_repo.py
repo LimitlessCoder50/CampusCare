@@ -4,6 +4,9 @@ from typing import Any
 from app.core.supabase import SupabaseGateway
 
 
+_USER_COLS = "id,first_name,middle_name,last_name,email,school_id,profile_completed,is_active,created_at"
+
+
 class UserRepository:
     """Data access for Student/Faculty accounts and pending OTP registrations."""
 
@@ -11,7 +14,7 @@ class UserRepository:
         self._db = db
 
     async def get_by_id(self, user_id: str) -> dict[str, Any] | None:
-        return await self._db.select_one("users", filters={"id": f"eq.{user_id}"})
+        return await self._db.select_one("users", columns=_USER_COLS, filters={"id": f"eq.{user_id}"})
 
     async def get_by_email(self, email: str) -> dict[str, Any] | None:
         return await self._db.select_one("users", filters={"email": f"eq.{email.lower()}"})
@@ -29,6 +32,7 @@ class UserRepository:
         joined = ",".join(unique_ids)
         rows = await self._db.select(
             "users",
+            columns=_USER_COLS,
             filters={"id": f"in.({joined})"},
         )
         return {str(r["id"]): r for r in rows}

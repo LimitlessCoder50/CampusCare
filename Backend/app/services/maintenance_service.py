@@ -29,6 +29,7 @@ from app.schemas.maintenance import (
     MaintenanceTargetStatus,
     MaintenanceTicketDetail,
     MaintenanceTicketSummary,
+    ReadyToClaimItem,
 )
 from app.schemas.supply import PartsRequestSummary
 from app.schemas.ticket import TicketUpdateItem
@@ -38,9 +39,12 @@ from app.services.ticket_service import auto_confirm_overdue_rows
 _PROCUREMENT_LABELS: dict[str, str] = {
     "pending_supply": "Awaiting Supply",
     "awaiting_budget": "Awaiting Budget",
+    "budget_approved": "Budget Approved — Ready to Order",
     "ordered": "Ordered — Awaiting Arrival",
     "arrived": "Arrived at Supply",
-    "issued": "Parts Issued",
+    "issued": "Ready to Claim",
+    "claimed": "Claimed by Maintenance",
+    "supply_rejected": "Declined by Supply",
     "budget_rejected": "Budget Declined",
 }
 
@@ -205,10 +209,14 @@ class MaintenanceService:
                     "id": str(a["id"]),
                     "asset_tag": a["asset_tag"],
                     "name": a["name"],
-                    "department_id": int(a["department_id"]),
-                    "department_name": dept_map.get(int(a["department_id"]), {}).get("name", ""),
-                    "building": a["building"],
-                    "room": a["room"],
+                    "department_id": int(a["department_id"]) if a.get("department_id") is not None else None,
+                    "department_name": (
+                        dept_map.get(int(a["department_id"]), {}).get("name", "")
+                        if a.get("department_id") is not None
+                        else "Supply Office (Unassigned)"
+                    ),
+                    "building": a.get("building"),
+                    "room": a.get("room"),
                 }
                 for a in assets
                 if a.get("status") != "retired"
@@ -328,6 +336,7 @@ class MaintenanceService:
                         supply_remarks=pr.get("supply_remarks"),
                         arrived_at=str(pr["arrived_at"]) if pr.get("arrived_at") else None,
                         issued_at=str(pr["issued_at"]) if pr.get("issued_at") else None,
+                        claimed_at=str(pr["claimed_at"]) if pr.get("claimed_at") else None,
                         created_at=str(pr.get("created_at") or ""),
                         budget_request=linked_b,
                     )
@@ -385,10 +394,51 @@ class MaintenanceService:
             else asyncio.sleep(0, result=[]),
         )
         latest_proc_by_ticket: dict[str, str] = {}
+        ready_to_claim: list[ReadyToClaimItem] = []
+        declined_requests: list[ReadyToClaimItem] = []
         for pr in parts_reqs:
             ptid = str(pr.get("ticket_id") or "")
-            if ptid and ptid not in latest_proc_by_ticket:
+            is_latest = bool(ptid and ptid not in latest_proc_by_ticket)
+            if is_latest:
                 latest_proc_by_ticket[ptid] = str(pr.get("status") or "")
+            if pr.get("status") == "issued":
+                t_row = by_id.get(ptid)
+                is_req = str(pr.get("requested_by") or "") == personnel.id
+                is_assg = bool(t_row and str(t_row.get("assigned_to") or "") == personnel.id)
+                if is_req or is_assg:
+                    ready_to_claim.append(
+                        ReadyToClaimItem(
+                            id=str(pr["id"]),
+                            request_code=str(pr.get("request_code") or ""),
+                            ticket_id=ptid,
+                            ticket_code=str(t_row.get("ticket_code") or "EVSU-TICKET") if t_row else "EVSU-TICKET",
+                            ticket_asset=str(t_row.get("asset") or pr.get("item_name") or "") if t_row else str(pr.get("item_name") or ""),
+                            item_name=str(pr.get("item_name") or ""),
+                            quantity=int(pr.get("quantity") or 1),
+                            request_type=str(pr.get("request_type") or "spare_part"),
+                            supply_remarks=pr.get("supply_remarks"),
+                            issued_at=str(pr["issued_at"]) if pr.get("issued_at") else None,
+                        )
+                    )
+            elif is_latest and pr.get("status") == "supply_rejected":
+                t_row = by_id.get(ptid)
+                is_req = str(pr.get("requested_by") or "") == personnel.id
+                is_assg = bool(t_row and str(t_row.get("assigned_to") or "") == personnel.id)
+                if (is_req or is_assg) and t_row and t_row.get("status") in ("in_progress", "on_hold"):
+                    declined_requests.append(
+                        ReadyToClaimItem(
+                            id=str(pr["id"]),
+                            request_code=str(pr.get("request_code") or ""),
+                            ticket_id=ptid,
+                            ticket_code=str(t_row.get("ticket_code") or "EVSU-TICKET"),
+                            ticket_asset=str(t_row.get("asset") or pr.get("item_name") or ""),
+                            item_name=str(pr.get("item_name") or ""),
+                            quantity=int(pr.get("quantity") or 1),
+                            request_type=str(pr.get("request_type") or "spare_part"),
+                            supply_remarks=pr.get("supply_remarks"),
+                            issued_at=str(pr.get("updated_at") or pr.get("created_at") or "") or None,
+                        )
+                    )
 
         updates_by_ticket: dict[str, list[dict[str, Any]]] = {}
         for upd in user_updates:
@@ -402,7 +452,10 @@ class MaintenanceService:
             if info[0]:
                 reopen_map[tid] = info
 
-        stats = MaintenanceDashboardStats(total_visible=len(all_rows))
+        stats = MaintenanceDashboardStats(
+            total_visible=len(all_rows),
+            ready_to_claim_count=len(ready_to_claim),
+        )
         for r in all_rows:
             st = r.get("status")
             tid = str(r["id"])
@@ -497,6 +550,8 @@ class MaintenanceService:
             is_available=bool(personnel.is_available),
             specialties=personnel.specialties,
             tickets=summaries,
+            ready_to_claim=ready_to_claim,
+            declined_requests=declined_requests,
         )
 
     async def get_ticket_detail(

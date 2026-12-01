@@ -28,8 +28,8 @@ export const budgetService = {
         return apiRequest("/budget/allocations", { method: "PUT", token, body });
     },
 
-    async approveAndOrder(token, budgetRequestId, body) {
-        return apiRequest(`/budget/requests/${encodeURIComponent(budgetRequestId)}/approve-order`, {
+    async approveRequest(token, budgetRequestId, body) {
+        return apiRequest(`/budget/requests/${encodeURIComponent(budgetRequestId)}/approve`, {
             method: "POST",
             token,
             body,

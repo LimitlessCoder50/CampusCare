@@ -100,7 +100,7 @@
                         <div class="col-6 col-md-3">
                             <div class="card border-0 shadow-sm h-100" style="border-radius: var(--card-radius);">
                                 <div class="card-body">
-                                    <div class="small text-muted fw-semibold">Committed / Ordered</div>
+                                    <div class="small text-muted fw-semibold">Committed Budget</div>
                                     <div class="fs-5 fw-bold text-primary" id="kpiTotalCommitted">₱0.00</div>
                                 </div>
                             </div>
@@ -129,7 +129,7 @@
                                 <div class="d-flex flex-wrap gap-1">
                                     <button type="button" class="btn btn-sm btn-dark rounded-pill bud-pill active" data-status="all">All</button>
                                     <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill bud-pill" data-status="pending">Pending Review</button>
-                                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill bud-pill" data-status="approved_ordered">Approved &amp; Ordered</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill bud-pill" data-status="approved">Approved</button>
                                     <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill bud-pill" data-status="rejected">Declined</button>
                                 </div>
                                 <input type="search" id="budSearchInput" class="form-control form-control-sm" style="max-width: 240px;" placeholder="Search code, dept, or item...">
@@ -221,38 +221,28 @@
     </nav>
 
     <!-- Modals -->
-    <div class="modal fade" id="approveOrderModal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="approveBudgetModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content" style="border-radius: 16px;">
                 <div class="modal-header">
-                    <h6 class="modal-title fw-bold">Approve Budget &amp; Place Order</h6>
+                    <h6 class="modal-title fw-bold">Approve Budget Request</h6>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
-                <form id="approveOrderForm">
+                <form id="approveBudgetForm">
                     <div class="modal-body vstack gap-3">
                         <div class="small bg-light p-2 rounded" id="approveSummaryText"></div>
-                        <div class="row g-2">
-                            <div class="col-6">
-                                <label class="form-label small fw-semibold" for="approveAmountInput">Approved Amount (PHP) *</label>
-                                <input type="number" step="0.01" min="1" class="form-control form-control-sm" id="approveAmountInput" required>
-                            </div>
-                            <div class="col-6">
-                                <label class="form-label small fw-semibold" for="approveOrderRefInput">PO / Order Ref *</label>
-                                <input type="text" class="form-control form-control-sm" id="approveOrderRefInput" placeholder="PO-2026-001" required>
-                            </div>
-                        </div>
                         <div>
-                            <label class="form-label small fw-semibold" for="approveEtaInput">Expected Delivery Date (Optional)</label>
-                            <input type="date" class="form-control form-control-sm" id="approveEtaInput">
+                            <label class="form-label small fw-semibold" for="approveAmountInput">Approved Amount (Supply Estimate)</label>
+                            <input type="text" class="form-control form-control-sm bg-light text-muted fw-semibold" id="approveAmountInput" readonly>
                         </div>
                         <div>
                             <label class="form-label small fw-semibold" for="approveRemarksInput">Remarks (Optional)</label>
-                            <input type="text" class="form-control form-control-sm" id="approveRemarksInput" placeholder="Supplier & delivery instructions">
+                            <input type="text" class="form-control form-control-sm" id="approveRemarksInput" placeholder="Approval notes or budget remarks">
                         </div>
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-sm btn-light" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-sm btn-success fw-semibold" id="btnConfirmApproveOrder">Approve &amp; Order</button>
+                        <button type="submit" class="btn btn-sm btn-success fw-semibold" id="btnConfirmApproveBudget">Approve Budget</button>
                     </div>
                 </form>
             </div>
@@ -293,8 +283,9 @@
                 <form id="allocationForm">
                     <div class="modal-body vstack gap-3">
                         <div>
-                            <label class="form-label small fw-semibold" for="allocDeptSelect">Department *</label>
-                            <select class="form-select form-select-sm" id="allocDeptSelect" required></select>
+                            <label class="form-label small fw-semibold" for="allocDeptInput">Department *</label>
+                            <input type="text" class="form-control form-control-sm" id="allocDeptInput" list="allocDeptList" minlength="2" maxlength="120" placeholder="e.g., College of Engineering" autocomplete="off" required>
+                            <datalist id="allocDeptList"></datalist>
                         </div>
                         <div class="row g-2">
                             <div class="col-5">
@@ -316,8 +307,155 @@
         </div>
     </div>
 
+    <div class="modal fade" id="budgetRequestDetailModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content" style="border-radius: 16px;">
+                <div class="modal-header border-bottom">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <strong class="text-dark" id="bdBudgetCode">BR-2026-0000</strong>
+                        <span class="text-muted small" id="bdReqTicketCodes">· PR-2026-0000 · EVSU-2026-0000</span>
+                        <span id="bdStatusBadge"></span>
+                        <span id="bdTypeBadge"></span>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4 vstack gap-3">
+                    <div class="p-3 rounded-3 border bg-white">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-2 mb-3 border-bottom">
+                            <div class="small fw-bold text-uppercase text-muted">
+                                <i class="bi bi-cash-coin me-1 text-warning-emphasis"></i> Department Budget Impact
+                            </div>
+                            <span class="badge rounded-pill text-bg-light border text-dark" id="bdDeptLabel">—</span>
+                        </div>
+                        <div class="row g-2 small mb-2">
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-light border h-100">
+                                    <span class="text-muted d-block">Allocated</span>
+                                    <strong id="bdDeptAllocated">₱0.00</strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-light border h-100">
+                                    <span class="text-muted d-block">Committed</span>
+                                    <strong class="text-primary" id="bdDeptCommitted">₱0.00</strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-light border h-100">
+                                    <span class="text-muted d-block">Remaining</span>
+                                    <strong class="text-success" id="bdDeptRemaining">₱0.00</strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 rounded bg-light border h-100">
+                                    <span class="text-muted d-block">Estimated Cost</span>
+                                    <strong class="text-dark" id="bdEstimatedCost">₱0.00</strong>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="small p-2 rounded border" id="bdBudgetImpactBanner" hidden></div>
+                        <div class="mt-2 p-2 rounded bg-light border small" id="bdReviewOutcomeWrap" hidden>
+                            <span class="text-muted fw-semibold d-block mb-1">Budget Review &amp; Order Status</span>
+                            <div class="text-dark" id="bdReviewOutcomeText"></div>
+                        </div>
+                    </div>
+
+                    <div class="p-3 rounded-3 border bg-white">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-2 mb-3 border-bottom">
+                            <div class="small fw-bold text-uppercase text-muted">
+                                <i class="bi bi-box-seam me-1 text-primary"></i> Supply Office Quotation &amp; Maintenance Justification
+                            </div>
+                            <span class="small text-muted" id="bdRequestedAt"></span>
+                        </div>
+                        <div class="row g-3 small mb-3">
+                            <div class="col-md-6">
+                                <div class="p-3 rounded-3 bg-light border h-100">
+                                    <span class="text-muted d-block mb-1">Requested Item</span>
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <strong class="fs-6 text-dark" id="bdItemName">—</strong>
+                                        <span class="badge rounded-pill text-bg-primary" id="bdItemQtyBadge">Qty: 1</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="p-3 rounded-3 bg-light border h-100">
+                                    <span class="text-muted d-block mb-1">Escalated By (Supply Office)</span>
+                                    <strong class="text-dark d-block" id="bdSupplyRequester">—</strong>
+                                    <div class="text-muted text-break" id="bdSupplyEmail"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="p-3 rounded-3 bg-light border border-start border-3 border-warning small mb-3">
+                            <span class="text-muted fw-semibold d-block mb-1">Supply Office Quotation / Notes</span>
+                            <div class="text-dark" id="bdQuotationNotes" style="white-space: pre-wrap;">—</div>
+                        </div>
+                        <div class="row g-2 small mb-2">
+                            <div class="col-12">
+                                <span class="text-muted d-block">Requested By (Maintenance Technician)</span>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <strong class="text-dark" id="bdMaintRequester">—</strong>
+                                    <span class="badge rounded-pill text-bg-light border text-secondary" id="bdMaintDept" hidden></span>
+                                    <span class="text-muted" id="bdMaintEmail"></span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="p-3 rounded-3 bg-light border border-start border-3 border-primary small">
+                            <span class="text-muted fw-semibold d-block mb-1">Maintenance Justification</span>
+                            <div class="text-dark" id="bdJustification" style="white-space: pre-wrap;">—</div>
+                        </div>
+                        <div class="mt-3 small" id="bdInventoryWrap" hidden>
+                            <span class="text-muted d-block fw-semibold mb-1">Inventory / Warranty Match</span>
+                            <div class="text-dark" id="bdInventoryText"></div>
+                        </div>
+                        <div class="mt-3 small" id="bdSupplyRemarksWrap" hidden>
+                            <span class="text-muted d-block fw-semibold mb-1">Supply Office Remarks</span>
+                            <div class="text-dark" id="bdSupplyRemarks"></div>
+                        </div>
+                    </div>
+
+                    <div class="p-3 rounded-3 bg-light border">
+                        <div class="small fw-bold text-uppercase text-muted mb-2">
+                            <i class="bi bi-ticket-detailed me-1"></i> Ticket &amp; Reporter Information
+                        </div>
+                        <div class="row g-2 small">
+                            <div class="col-md-6">
+                                <span class="text-muted d-block">Reporter</span>
+                                <strong id="bdReporter">—</strong>
+                                <div class="text-muted" id="bdReporterEmail"></div>
+                            </div>
+                            <div class="col-md-6">
+                                <span class="text-muted d-block">Building &amp; Room</span>
+                                <strong id="bdLocation">—</strong>
+                            </div>
+                            <div class="col-md-6">
+                                <span class="text-muted d-block">Reported Asset</span>
+                                <strong id="bdTicketAsset">—</strong>
+                            </div>
+                            <div class="col-md-6">
+                                <span class="text-muted d-block">Category &amp; Date Filed</span>
+                                <strong id="bdTicketMeta">—</strong>
+                            </div>
+                            <div class="col-12 mt-2">
+                                <span class="text-muted d-block">Issue Description</span>
+                                <div class="text-dark" id="bdTicketDesc" style="white-space: pre-wrap;">—</div>
+                            </div>
+                            <div class="col-12 mt-2" id="bdPhotoWrap" hidden>
+                                <span class="text-muted d-block mb-1">Submitted Damage Photo</span>
+                                <img id="bdPhotoImg" class="img-fluid rounded-3 border" style="max-height: 260px; object-fit: cover;" alt="Ticket damage photo">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer justify-content-between">
+                    <div id="bdModalActions" class="d-flex flex-wrap gap-2"></div>
+                    <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script type="module" src="../js/pages/budget-dashboard.page.js?v=20261125a"></script>
+    <script type="module" src="../js/pages/budget-dashboard.page.js?v=20261201c"></script>
 </body>
 
 </html>

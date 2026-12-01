@@ -12,14 +12,6 @@ INSERT INTO public.categories (name, description, is_active) VALUES
     ('General Facilities', 'Other campus equipment or facility concerns not listed above', TRUE)
 ON CONFLICT (name) DO NOTHING;
 
-INSERT INTO public.departments (code, name, is_active) VALUES
-    ('COE', 'College of Engineering', TRUE),
-    ('CCS', 'College of Computer Studies', TRUE),
-    ('COED', 'College of Education', TRUE),
-    ('CAS', 'College of Arts & Sciences', TRUE),
-    ('ADMIN', 'Administration & General Services', TRUE)
-ON CONFLICT (code) DO NOTHING;
-
 -- ============================================================================
 -- Initial Administrator Setup Guide:
 -- 1. Create the Admin user in Supabase Dashboard -> Authentication -> Users

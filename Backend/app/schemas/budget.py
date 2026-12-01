@@ -1,19 +1,34 @@
-"""Budget Office schemas: department allocations, approval & order tracking."""
+"""Budget Office schemas: department allocations, approval & rejection."""
 
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.common import clean_optional_text, clean_required_text
+from app.schemas.supply import WarrantyStatus
 
-BudgetRequestStatus = Literal["pending", "approved_ordered", "rejected"]
+BudgetRequestStatus = Literal["pending", "approved", "rejected"]
 
 
 class DepartmentBudgetUpsertRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    department_id: int = Field(ge=1)
+    department_id: int | None = Field(default=None, ge=1)
+    department_name: str | None = Field(default=None, min_length=2, max_length=120)
     fiscal_year: int = Field(ge=2020, le=2100)
     allocated_amount: float = Field(ge=0, le=100000000)
+
+    @field_validator("department_name")
+    @classmethod
+    def _clean_dept_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return clean_required_text(value, min_length=2, label="Department name")
+
+    @model_validator(mode="after")
+    def _require_department(self) -> "DepartmentBudgetUpsertRequest":
+        if self.department_id is None and not self.department_name:
+            raise ValueError("Either department_id or department_name is required.")
+        return self
 
 
 class DepartmentBudgetResponse(BaseModel):
@@ -29,20 +44,12 @@ class DepartmentBudgetResponse(BaseModel):
     updated_at: str
 
 
-class BudgetApproveOrderRequest(BaseModel):
+class BudgetApproveRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    approved_amount: float | None = Field(default=None, gt=0, le=10000000)
-    order_reference: str = Field(min_length=2, max_length=100)
-    expected_delivery_date: str | None = Field(default=None, max_length=30)
     budget_remarks: str | None = Field(default=None, max_length=500)
 
-    @field_validator("order_reference")
-    @classmethod
-    def _clean_ref(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Order / PO reference")
-
-    @field_validator("expected_delivery_date", "budget_remarks")
+    @field_validator("budget_remarks")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
@@ -64,7 +71,8 @@ class BudgetRequestResponse(BaseModel):
     budget_code: str
     parts_request_id: str
     request_code: str
-    ticket_id: str
+    is_direct_request: bool = False
+    ticket_id: str | None = None
     ticket_code: str
     item_name: str
     quantity: int
@@ -85,6 +93,33 @@ class BudgetRequestResponse(BaseModel):
     budget_remarks: str | None = None
     reviewed_at: str | None = None
     created_at: str
+    # Ticket & reporter context
+    ticket_asset: str | None = None
+    ticket_building: str | None = None
+    ticket_room: str | None = None
+    ticket_category_name: str | None = None
+    ticket_description: str | None = None
+    ticket_photo_url: str | None = None
+    ticket_created_at: str | None = None
+    reporter_name: str | None = None
+    reporter_school_id: str | None = None
+    reporter_email: str | None = None
+    # Maintenance & inventory/warranty context
+    maintenance_requester_name: str | None = None
+    maintenance_requester_email: str | None = None
+    maintenance_requester_department: str | None = None
+    justification: str | None = None
+    parts_request_status: str | None = None
+    supply_remarks: str | None = None
+    asset_tag: str | None = None
+    warranty_status: WarrantyStatus = "none"
+    warranty_expires_at: str | None = None
+    spare_part_name: str | None = None
+    spare_part_stock: int | None = None
+    # Department budget breakdown & Supply Office contact
+    department_allocated_budget: float = 0.0
+    department_committed_budget: float = 0.0
+    requested_by_email: str | None = None
 
 
 class BudgetDashboardKPIs(BaseModel):
@@ -92,7 +127,7 @@ class BudgetDashboardKPIs(BaseModel):
     total_committed: float = 0.0
     total_remaining: float = 0.0
     pending_requests: int = 0
-    approved_ordered_count: int = 0
+    approved_count: int = 0
     rejected_count: int = 0
 
 

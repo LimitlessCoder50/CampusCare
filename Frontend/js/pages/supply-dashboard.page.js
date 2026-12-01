@@ -6,6 +6,7 @@ import {
     broadcastPortalLogout,
     clearPortalSession,
     expirePortalSession,
+    isAccessTokenExpiringSoon,
     requirePortalSession,
     updatePortalProfile,
 } from "../core/session.js";
@@ -22,14 +23,18 @@ import {
     showToast,
 } from "../core/ui.js";
 import { authService } from "../services/auth.service.js?v=20261127e";
-import { supplyService } from "../services/supply.service.js?v=20261127e";
+import { supplyService } from "../services/supply.service.js?v=20261201d";
 
 const REQ_STATUS_META = {
     pending_supply: { label: "Pending Supply", cls: "text-bg-warning" },
-    awaiting_budget: { label: "Awaiting Budget", cls: "text-bg-primary" },
+    awaiting_budget: { label: "Awaiting Budget", cls: "text-bg-secondary" },
+    budget_approved: { label: "Budget Approved", cls: "text-bg-primary" },
     ordered: { label: "Ordered — Awaiting Arrival", cls: "text-bg-info" },
     arrived: { label: "Arrived at Supply", cls: "text-bg-success" },
-    issued: { label: "Issued", cls: "text-bg-success" },
+    issued: { label: "Issued — Awaiting Claim", cls: "text-bg-info" },
+    claimed: { label: "Claimed by Maintenance", cls: "text-bg-success" },
+    stocked: { label: "Stocked / Received", cls: "text-bg-success" },
+    supply_rejected: { label: "Declined by Supply", cls: "text-bg-danger" },
     budget_rejected: { label: "Budget Declined", cls: "text-bg-danger" },
     cancelled: { label: "Cancelled", cls: "text-bg-secondary" },
 };
@@ -39,6 +44,8 @@ const WARRANTY_META = {
     expired: { label: "Warranty Expired", cls: "text-bg-danger" },
     none: { label: "No Warranty", cls: "text-bg-secondary" },
 };
+
+const SUPPLY_CACHE_PREFIX = "cc_cache_supply_";
 
 const state = {
     session: null,
@@ -50,8 +57,17 @@ const state = {
     partsCategory: "",
     assetWarranty: "",
     assetSearch: "",
+    stats: {
+        pending_supply: 0,
+        awaiting_budget: 0,
+        budget_approved: 0,
+        ordered: 0,
+        arrived: 0,
+        low_stock_parts: 0,
+    },
     requests: [],
     parts: [],
+    transactions: [],
     assets: [],
     categories: [],
     departments: [],
@@ -60,7 +76,196 @@ const state = {
     editingPart: null,
     deletingPart: null,
     editingAsset: null,
+    requestsInFlight: false,
+    inventoryInFlight: false,
+    assetsInFlight: false,
 };
+
+function supplyCacheKey() {
+    const uid = state.session?.profile?.id || "staff";
+    return `${SUPPLY_CACHE_PREFIX}${uid}`;
+}
+
+function readSupplyCache() {
+    try {
+        const raw = sessionStorage.getItem(supplyCacheKey());
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function writeSupplyCache(partial = {}) {
+    try {
+        const existing = readSupplyCache() || {};
+        sessionStorage.setItem(supplyCacheKey(), JSON.stringify({ ...existing, ...partial, ts: Date.now() }));
+    } catch (_) {
+        /* ignore quota errors */
+    }
+}
+
+function clearSupplyCaches() {
+    try {
+        Object.keys(sessionStorage).forEach((k) => {
+            if (k.startsWith(SUPPLY_CACHE_PREFIX)) sessionStorage.removeItem(k);
+        });
+    } catch (_) {
+        /* ignore */
+    }
+}
+
+function renderSupplySkeletons() {
+    ["kpiPendingSupply", "kpiAwaitingBudget", "kpiOrderedArrived", "kpiLowStock"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = `<span class="placeholder-glow"><span class="placeholder col-5 rounded"></span></span>`;
+    });
+    const listEl = document.getElementById("requestsList");
+    if (listEl) {
+        listEl.innerHTML = [1, 2, 3].map(() => `
+            <div class="border rounded-3 p-3 bg-white placeholder-glow">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="placeholder col-4 rounded"></span>
+                    <span class="placeholder col-2 rounded"></span>
+                </div>
+                <span class="placeholder col-7 rounded d-block mb-2"></span>
+                <span class="placeholder col-5 rounded d-block"></span>
+            </div>
+        `).join("");
+    }
+}
+
+function renderTableSkeleton(tbodyId, cols, rows = 4) {
+    const tbody = document.getElementById(tbodyId);
+    if (!tbody) return;
+    tbody.innerHTML = Array.from({ length: rows }, () => `
+        <tr class="placeholder-glow">
+            ${Array.from({ length: cols }, () => `<td><span class="placeholder col-8 rounded"></span></td>`).join("")}
+        </tr>
+    `).join("");
+}
+
+function renderSupplyStats() {
+    const s = state.stats || {};
+    document.getElementById("kpiPendingSupply").textContent = String(s.pending_supply || 0);
+    document.getElementById("kpiAwaitingBudget").textContent = String(s.awaiting_budget || 0);
+    document.getElementById("kpiOrderedArrived").textContent = String(
+        (s.budget_approved || 0) + (s.ordered || 0) + (s.arrived || 0)
+    );
+    document.getElementById("kpiLowStock").textContent = String(s.low_stock_parts || 0);
+}
+
+function persistSupplyRequestsIfUnfiltered() {
+    if (state.statusFilter !== "all" || state.searchQuery.trim() !== "") return;
+    writeSupplyCache({ stats: state.stats, requests: state.requests });
+}
+
+function applyUpdatedPartsRequest(updatedReq, { prevStatus = null, isNew = false } = {}) {
+    if (!updatedReq) return;
+    const decStat = (st) => {
+        if (!st || !state.stats) return;
+        if (st in state.stats) state.stats[st] = Math.max(0, Number(state.stats[st] || 0) - 1);
+    };
+    const incStat = (st) => {
+        if (!st || !state.stats) return;
+        if (st in state.stats) state.stats[st] = Number(state.stats[st] || 0) + 1;
+    };
+    if (isNew) {
+        incStat(updatedReq.status);
+    } else if (prevStatus && prevStatus !== updatedReq.status) {
+        decStat(prevStatus);
+        incStat(updatedReq.status);
+    }
+
+    // Sync local spare part stock if present on response
+    if (updatedReq.spare_part_id && updatedReq.spare_part_stock !== null && updatedReq.spare_part_stock !== undefined) {
+        const pIdx = state.parts.findIndex((p) => String(p.id) === String(updatedReq.spare_part_id));
+        if (pIdx >= 0) {
+            const newQty = Number(updatedReq.spare_part_stock);
+            state.parts[pIdx] = {
+                ...state.parts[pIdx],
+                quantity_on_hand: newQty,
+                is_low_stock: newQty <= Number(state.parts[pIdx].reorder_level || 2),
+            };
+            state.stats.low_stock_parts = state.parts.filter((p) => p.is_low_stock).length;
+            writeSupplyCache({ parts: state.parts });
+            if (state.activeView === "viewInventory") renderPartsTable(getFilteredParts());
+        }
+    }
+
+    const idx = state.requests.findIndex((r) => String(r.id) === String(updatedReq.id));
+    const matchesStatus = state.statusFilter === "all" || state.statusFilter === updatedReq.status;
+    if (idx >= 0) {
+        if (matchesStatus) state.requests[idx] = updatedReq;
+        else state.requests.splice(idx, 1);
+    } else if (matchesStatus) {
+        state.requests.unshift(updatedReq);
+    }
+
+    renderSupplyStats();
+    renderRequests();
+    persistSupplyRequestsIfUnfiltered();
+}
+
+function getFilteredParts() {
+    const term = (state.partsSearch || "").trim().toLowerCase();
+    return state.parts.filter((p) => {
+        if (state.partsCategory && String(p.category_id) !== String(state.partsCategory)) return false;
+        if (state.lowStockOnly && !p.is_low_stock) return false;
+        if (term && !String(p.name || "").toLowerCase().includes(term) && !String(p.sku || "").toLowerCase().includes(term)) {
+            return false;
+        }
+        return true;
+    });
+}
+
+function getFilteredAssets() {
+    const term = (state.assetSearch || "").trim().toLowerCase();
+    return state.assets.filter((a) => {
+        if (state.assetWarranty && a.warranty_status !== state.assetWarranty) return false;
+        if (term) {
+            const hay = [a.asset_tag, a.name, a.brand, a.supplier, a.building, a.room, a.serial_number]
+                .filter(Boolean).join(" ").toLowerCase();
+            if (!hay.includes(term)) return false;
+        }
+        return true;
+    });
+}
+
+function applyUpdatedPart(savedPart) {
+    if (!savedPart) return;
+    const idx = state.parts.findIndex((p) => String(p.id) === String(savedPart.id));
+    if (idx >= 0) state.parts[idx] = savedPart;
+    else {
+        state.parts.push(savedPart);
+        state.parts.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+    }
+    state.stats.low_stock_parts = state.parts.filter((p) => p.is_low_stock).length;
+    renderSupplyStats();
+    renderPartsTable(getFilteredParts());
+    writeSupplyCache({ parts: state.parts, stats: state.stats });
+}
+
+function removeDeletedPart(partId) {
+    state.parts = state.parts.filter((p) => String(p.id) !== String(partId));
+    state.stats.low_stock_parts = state.parts.filter((p) => p.is_low_stock).length;
+    renderSupplyStats();
+    renderPartsTable(getFilteredParts());
+    writeSupplyCache({ parts: state.parts, stats: state.stats });
+}
+
+function applyUpdatedAsset(savedAsset) {
+    if (!savedAsset) return;
+    const idx = state.assets.findIndex((a) => String(a.id) === String(savedAsset.id));
+    if (idx >= 0) state.assets[idx] = savedAsset;
+    else {
+        state.assets.push(savedAsset);
+        state.assets.sort((a, b) => String(a.asset_tag || "").localeCompare(String(b.asset_tag || "")));
+    }
+    renderAssetsTable(getFilteredAssets());
+    writeSupplyCache({ assets: state.assets });
+}
 
 function fmtCurrency(v) {
     return v === null || v === undefined ? "—" : `₱${Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -92,15 +297,25 @@ function switchView(viewId) {
     document.querySelectorAll("[data-mobile-view]").forEach((el) => {
         el.classList.toggle("active", el.getAttribute("data-mobile-view") === viewId);
     });
-    if (viewId === "viewRequests") loadRequests();
-    else if (viewId === "viewInventory") loadInventory();
-    else if (viewId === "viewAssets") loadAssets();
+    if (viewId === "viewRequests") {
+        loadRequests({ silent: state.requests.length > 0 });
+    } else if (viewId === "viewInventory") {
+        if (state.parts.length) renderPartsTable(getFilteredParts());
+        else renderTableSkeleton("partsTableBody", 6, 4);
+        if (state.transactions.length) renderTransactionsTable(state.transactions);
+        else renderTableSkeleton("transactionsTableBody", 6, 3);
+        loadInventory({ silent: state.parts.length > 0 });
+    } else if (viewId === "viewAssets") {
+        if (state.assets.length) renderAssetsTable(getFilteredAssets());
+        else renderTableSkeleton("assetsTableBody", 7, 4);
+        loadAssets({ silent: state.assets.length > 0 });
+    }
 }
 
 function populateCatalogSelects() {
     const catOpts = state.categories.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
     const deptOpts = state.departments.map((d) => `<option value="${d.id}">${d.code} — ${d.name}</option>`).join("");
-    ["partCatSelect", "assetCatSelect"].forEach((id) => {
+    ["partCatSelect", "assetCatSelect", "drCatSelect"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = catOpts;
     });
@@ -110,7 +325,7 @@ function populateCatalogSelects() {
         partsCatFilter.innerHTML = `<option value="">All Categories</option>${catOpts}`;
         partsCatFilter.value = currentVal;
     }
-    ["escDeptSelect", "assetDeptSelect"].forEach((id) => {
+    ["escDeptSelect", "drDeptSelect"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = deptOpts;
     });
@@ -128,6 +343,12 @@ async function loadCatalogs() {
     state.parts = parts || [];
     state.assets = assets || [];
     populateCatalogSelects();
+    writeSupplyCache({
+        categories: state.categories,
+        departments: state.departments,
+        parts: state.parts,
+        assets: state.assets,
+    });
 }
 
 function renderRequests() {
@@ -159,14 +380,24 @@ function renderRequests() {
         leftTop.className = "d-flex flex-wrap align-items-center gap-2";
         const codeSpan = document.createElement("strong");
         codeSpan.className = "text-primary";
-        codeSpan.textContent = `${req.request_code} · ${req.ticket_code}`;
+        codeSpan.textContent = req.is_direct_request
+            ? `${req.request_code} · Direct Stock`
+            : `${req.request_code} · ${req.ticket_code}`;
         const badge = document.createElement("span");
         badge.className = `badge rounded-pill ${st.cls}`;
         badge.textContent = st.label;
         const typeBadge = document.createElement("span");
         typeBadge.className = "badge rounded-pill text-bg-light border";
-        typeBadge.textContent = req.request_type === "asset_replacement" ? "Asset Replacement" : "Spare Part";
+        typeBadge.textContent = req.request_type === "asset_replacement"
+            ? (req.is_direct_request ? "Campus Asset" : "Asset Replacement")
+            : "Spare Part";
         leftTop.append(codeSpan, badge, typeBadge);
+        if (req.is_direct_request) {
+            const dirBadge = document.createElement("span");
+            dirBadge.className = "badge rounded-pill text-bg-light border text-primary";
+            dirBadge.textContent = "Supply Stock Request";
+            leftTop.appendChild(dirBadge);
+        }
         if (req.asset_tag) {
             const wBadge = document.createElement("span");
             wBadge.className = `badge rounded-pill ${wr.cls}`;
@@ -186,6 +417,19 @@ function renderRequests() {
             btnBudget.innerHTML = `<i class="bi bi-cash-coin me-1"></i> Request Budget`;
             btnBudget.onclick = (e) => { e.stopPropagation(); openEscalateModal(req); };
             actions.append(btnIssue, btnBudget);
+            if (!req.is_direct_request) {
+                const btnDecline = document.createElement("button");
+                btnDecline.className = "btn btn-sm btn-outline-danger fw-semibold";
+                btnDecline.innerHTML = `<i class="bi bi-x-circle me-1"></i> Decline`;
+                btnDecline.onclick = (e) => { e.stopPropagation(); openDeclineModal(req); };
+                actions.appendChild(btnDecline);
+            }
+        } else if (req.status === "budget_approved") {
+            const btnOrder = document.createElement("button");
+            btnOrder.className = "btn btn-sm btn-primary fw-semibold";
+            btnOrder.innerHTML = `<i class="bi bi-bag-check me-1"></i> Place Order`;
+            btnOrder.onclick = (e) => { e.stopPropagation(); openPlaceOrderModal(req); };
+            actions.appendChild(btnOrder);
         } else if (req.status === "ordered") {
             const btnArrive = document.createElement("button");
             btnArrive.className = "btn btn-sm btn-primary fw-semibold";
@@ -212,11 +456,15 @@ function renderRequests() {
         body.className = "small text-dark";
         const itemLine = document.createElement("div");
         itemLine.className = "fw-semibold";
-        itemLine.textContent = `${req.quantity}x ${req.item_name} — ${req.ticket_asset} (${req.ticket_building} · ${req.ticket_room})`;
+        itemLine.textContent = req.is_direct_request
+            ? `${req.quantity}x ${req.item_name} — ${req.department_name || "Supply Office Stockroom"}`
+            : `${req.quantity}x ${req.item_name} — ${req.ticket_asset} (${req.ticket_building} · ${req.ticket_room})`;
         const justLine = document.createElement("div");
         justLine.className = "text-muted mt-1";
         const reporterText = req.reporter_name ? ` · Reporter: ${req.reporter_name}` : "";
-        justLine.textContent = `Requested by ${req.requester_name}${reporterText} — ${req.justification}`;
+        justLine.textContent = req.is_direct_request
+            ? `Direct Supply Request by ${req.requester_name} — ${req.justification}`
+            : `Requested by ${req.requester_name}${reporterText} — ${req.justification}`;
         body.append(itemLine, justLine);
 
         if (req.spare_part_name) {
@@ -229,8 +477,13 @@ function renderRequests() {
             const br = req.budget_request;
             const brLine = document.createElement("div");
             brLine.className = "mt-2 p-2 bg-light rounded border small";
-            brLine.textContent = `${br.budget_code} · ${br.department_name} · Est: ${fmtCurrency(br.estimated_cost)}${br.order_reference ? ` · Order Ref: ${br.order_reference}` : ""}${br.budget_remarks ? ` · Note: ${br.budget_remarks}` : ""}`;
+            brLine.textContent = `${br.budget_code} · ${br.department_name} · Est: ${fmtCurrency(br.estimated_cost)}${br.approved_amount !== null && br.approved_amount !== undefined ? ` · Approved: ${fmtCurrency(br.approved_amount)}` : ""}${br.order_reference ? ` · Order Ref: ${br.order_reference}` : ""}${br.budget_remarks ? ` · Note: ${br.budget_remarks}` : ""}`;
             body.appendChild(brLine);
+        } else if (req.status === "supply_rejected" && req.supply_remarks) {
+            const declLine = document.createElement("div");
+            declLine.className = "mt-2 p-2 bg-danger-subtle text-danger-emphasis rounded border border-danger-subtle small";
+            declLine.textContent = `Supply Note: ${req.supply_remarks}`;
+            body.appendChild(declLine);
         }
 
         card.append(top, body);
@@ -239,24 +492,82 @@ function renderRequests() {
 }
 
 async function loadRequests({ silent = false } = {}) {
+    if (state.requestsInFlight && silent) return;
+    state.requestsInFlight = true;
     try {
         const res = await supplyService.getDashboard(state.session.accessToken, {
             status: state.statusFilter,
             search: state.searchQuery,
         });
-        const s = res.stats || {};
-        document.getElementById("kpiPendingSupply").textContent = String(s.pending_supply || 0);
-        document.getElementById("kpiAwaitingBudget").textContent = String(s.awaiting_budget || 0);
-        document.getElementById("kpiOrderedArrived").textContent = String((s.ordered || 0) + (s.arrived || 0));
-        document.getElementById("kpiLowStock").textContent = String(s.low_stock_parts || 0);
+        state.stats = { ...state.stats, ...(res.stats || {}) };
         state.requests = res.requests || [];
+        renderSupplyStats();
         renderRequests();
+        persistSupplyRequestsIfUnfiltered();
     } catch (err) {
         if (!silent) showToast(err.message || "Unable to load requests.", "error");
+    } finally {
+        state.requestsInFlight = false;
     }
 }
 
-async function loadInventory() {
+function renderPartsTable(parts) {
+    const tbody = document.getElementById("partsTableBody");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+    if (!parts.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-3">No spare parts found.</td></tr>`;
+        return;
+    }
+    parts.forEach((p) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td class="fw-semibold"></td>
+            <td></td>
+            <td></td>
+            <td><span class="badge ${p.is_low_stock ? "text-bg-danger" : "text-bg-light border"}">${p.quantity_on_hand} ${p.unit}</span></td>
+            <td>${fmtCurrency(p.unit_cost)}</td>
+            <td class="text-end">
+                <button type="button" class="btn btn-xs btn-sm btn-outline-secondary me-1 act-edit">Edit</button>
+                <button type="button" class="btn btn-xs btn-sm btn-outline-danger act-delete">Delete</button>
+            </td>
+        `;
+        tr.children[0].textContent = p.sku;
+        tr.children[1].textContent = p.name;
+        tr.children[2].textContent = p.category_name;
+        tr.querySelector(".act-edit").onclick = () => openPartModal(p);
+        tr.querySelector(".act-delete").onclick = () => openDeletePartModal(p);
+        tbody.appendChild(tr);
+    });
+}
+
+function renderTransactionsTable(txs) {
+    const txBody = document.getElementById("transactionsTableBody");
+    if (!txBody) return;
+    txBody.innerHTML = "";
+    if (!txs.length) {
+        txBody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-3">No transactions recorded yet.</td></tr>`;
+        return;
+    }
+    txs.slice(0, 20).forEach((t) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td></td>
+            <td><span class="badge text-bg-light border">${t.transaction_type}</span></td>
+            <td class="${t.quantity_delta >= 0 ? "text-success fw-bold" : "text-danger fw-bold"}">${t.quantity_delta >= 0 ? `+${t.quantity_delta}` : t.quantity_delta}</td>
+            <td>${t.balance_after}</td>
+            <td></td>
+            <td class="text-muted">${t.created_at ? new Date(t.created_at).toLocaleString() : ""}</td>
+        `;
+        tr.children[0].textContent = `${t.spare_part_name} (${t.sku})`;
+        tr.children[4].textContent = t.remarks || "—";
+        txBody.appendChild(tr);
+    });
+}
+
+async function loadInventory({ silent = false } = {}) {
+    if (state.inventoryInFlight && silent) return;
+    state.inventoryInFlight = true;
     try {
         const [parts, txs] = await Promise.all([
             supplyService.listParts(state.session.accessToken, {
@@ -266,101 +577,86 @@ async function loadInventory() {
             }),
             supplyService.listTransactions(state.session.accessToken),
         ]);
-        if (!state.partsSearch && !state.lowStockOnly && !state.partsCategory) state.parts = parts || [];
-
-        const tbody = document.getElementById("partsTableBody");
-        tbody.innerHTML = "";
-        if (!parts.length) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-3">No spare parts found.</td></tr>`;
-        } else {
-            parts.forEach((p) => {
-                const tr = document.createElement("tr");
-                tr.innerHTML = `
-                    <td class="fw-semibold"></td>
-                    <td></td>
-                    <td></td>
-                    <td><span class="badge ${p.is_low_stock ? "text-bg-danger" : "text-bg-light border"}">${p.quantity_on_hand} ${p.unit}</span></td>
-                    <td>${fmtCurrency(p.unit_cost)}</td>
-                    <td class="text-end">
-                        <button type="button" class="btn btn-xs btn-sm btn-outline-secondary me-1 act-edit">Edit</button>
-                        <button type="button" class="btn btn-xs btn-sm btn-outline-danger act-delete">Delete</button>
-                    </td>
-                `;
-                tr.children[0].textContent = p.sku;
-                tr.children[1].textContent = p.name;
-                tr.children[2].textContent = p.category_name;
-                tr.querySelector(".act-edit").onclick = () => openPartModal(p);
-                tr.querySelector(".act-delete").onclick = () => openDeletePartModal(p);
-                tbody.appendChild(tr);
-            });
+        if (!state.partsSearch && !state.lowStockOnly && !state.partsCategory) {
+            state.parts = parts || [];
+            writeSupplyCache({ parts: state.parts });
         }
-
-        const txBody = document.getElementById("transactionsTableBody");
-        txBody.innerHTML = "";
-        if (!txs.length) {
-            txBody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-3">No transactions recorded yet.</td></tr>`;
-        } else {
-            txs.slice(0, 20).forEach((t) => {
-                const tr = document.createElement("tr");
-                tr.innerHTML = `
-                    <td></td>
-                    <td><span class="badge text-bg-light border">${t.transaction_type}</span></td>
-                    <td class="${t.quantity_delta >= 0 ? "text-success fw-bold" : "text-danger fw-bold"}">${t.quantity_delta >= 0 ? `+${t.quantity_delta}` : t.quantity_delta}</td>
-                    <td>${t.balance_after}</td>
-                    <td></td>
-                    <td class="text-muted">${t.created_at ? new Date(t.created_at).toLocaleString() : ""}</td>
-                `;
-                tr.children[0].textContent = `${t.spare_part_name} (${t.sku})`;
-                tr.children[4].textContent = t.remarks || "—";
-                txBody.appendChild(tr);
-            });
-        }
+        state.transactions = txs || [];
+        writeSupplyCache({ transactions: state.transactions.slice(0, 25) });
+        renderPartsTable(parts || []);
+        renderTransactionsTable(state.transactions);
     } catch (err) {
-        showToast(err.message || "Unable to load inventory.", "error");
+        if (!silent) showToast(err.message || "Unable to load inventory.", "error");
+    } finally {
+        state.inventoryInFlight = false;
     }
 }
 
-async function loadAssets() {
+function renderAssetsTable(assets) {
+    const tbody = document.getElementById("assetsTableBody");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+    if (!assets.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-3">No assets found.</td></tr>`;
+        return;
+    }
+    assets.forEach((a) => {
+        const wm = WARRANTY_META[a.warranty_status] || WARRANTY_META.none;
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td class="fw-semibold"></td>
+            <td><div class="fw-semibold asset-name-cell"></div><div class="text-muted asset-brand-cell" style="font-size:0.75rem;"></div></td>
+            <td></td>
+            <td></td>
+            <td><div class="asset-seller-cell"></div><div class="text-muted asset-contact-cell" style="font-size:0.75rem;"></div></td>
+            <td><span class="badge rounded-pill ${wm.cls}">${wm.label}</span><div class="text-muted" style="font-size:0.72rem;">${a.warranty_expires_at || ""}</div></td>
+            <td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary act-edit">Edit</button></td>
+        `;
+        tr.children[0].textContent = a.asset_tag;
+        tr.querySelector(".asset-name-cell").textContent = a.name;
+        tr.querySelector(".asset-brand-cell").textContent = a.brand || "";
+        tr.children[2].textContent = a.department_name || "Supply Office (Unassigned)";
+        if (!a.department_id) {
+            tr.children[2].className = "text-muted fst-italic";
+        }
+        const locParts = [a.building, a.room].filter(Boolean);
+        tr.children[3].textContent = locParts.length ? locParts.join(" · ") : "Supply Office (Stockroom)";
+        if (!locParts.length) {
+            tr.children[3].className = "text-muted fst-italic";
+        }
+        tr.querySelector(".asset-seller-cell").textContent = a.supplier || "—";
+        tr.querySelector(".asset-contact-cell").textContent = a.supplier_contact || "";
+        tr.querySelector(".act-edit").onclick = () => openAssetModal(a);
+        tbody.appendChild(tr);
+    });
+}
+
+async function loadAssets({ silent = false } = {}) {
+    if (state.assetsInFlight && silent) return;
+    state.assetsInFlight = true;
     try {
         const assets = await supplyService.listAssets(state.session.accessToken, {
             warrantyStatus: state.assetWarranty || null,
             search: state.assetSearch,
         });
-        if (!state.assetWarranty && !state.assetSearch) state.assets = assets || [];
-
-        const tbody = document.getElementById("assetsTableBody");
-        tbody.innerHTML = "";
-        if (!assets.length) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-3">No assets found.</td></tr>`;
-            return;
+        if (!state.assetWarranty && !state.assetSearch) {
+            state.assets = assets || [];
+            writeSupplyCache({ assets: state.assets });
         }
-        assets.forEach((a) => {
-            const wm = WARRANTY_META[a.warranty_status] || WARRANTY_META.none;
-            const tr = document.createElement("tr");
-            tr.innerHTML = `
-                <td class="fw-semibold"></td>
-                <td></td>
-                <td></td>
-                <td></td>
-                <td><span class="badge rounded-pill ${wm.cls}">${wm.label}</span><div class="text-muted" style="font-size:0.72rem;">${a.warranty_expires_at || ""}</div></td>
-                <td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary act-edit">Edit</button></td>
-            `;
-            tr.children[0].textContent = a.asset_tag;
-            tr.children[1].textContent = a.name;
-            tr.children[2].textContent = a.department_name;
-            tr.children[3].textContent = `${a.building} · ${a.room}`;
-            tr.querySelector(".act-edit").onclick = () => openAssetModal(a);
-            tbody.appendChild(tr);
-        });
+        renderAssetsTable(assets || []);
     } catch (err) {
-        showToast(err.message || "Unable to load assets.", "error");
+        if (!silent) showToast(err.message || "Unable to load assets.", "error");
+    } finally {
+        state.assetsInFlight = false;
     }
 }
 
 function openRequestDetailModal(req) {
     const st = REQ_STATUS_META[req.status] || { label: req.status, cls: "text-bg-secondary" };
     document.getElementById("rdReqCode").textContent = req.request_code;
-    document.getElementById("rdTicketCode").textContent = `· ${req.ticket_code}`;
+    document.getElementById("rdTicketCode").textContent = req.is_direct_request
+        ? "· Direct Supply Stock Request"
+        : `· ${req.ticket_code}`;
 
     const stWrap = document.getElementById("rdStatusBadge");
     stWrap.className = `badge rounded-pill ${st.cls}`;
@@ -368,13 +664,17 @@ function openRequestDetailModal(req) {
 
     const tpWrap = document.getElementById("rdTypeBadge");
     tpWrap.className = "badge rounded-pill text-bg-light border";
-    tpWrap.textContent = req.request_type === "asset_replacement" ? "Asset Replacement" : "Spare Part";
+    tpWrap.textContent = req.request_type === "asset_replacement"
+        ? (req.is_direct_request ? "Campus Asset" : "Asset Replacement")
+        : "Spare Part";
 
-    const repLabel = req.reporter_name
-        ? (req.reporter_school_id ? `${req.reporter_name} (${req.reporter_school_id})` : req.reporter_name)
-        : "—";
+    const repLabel = req.is_direct_request
+        ? "Supply Office (No Ticket)"
+        : (req.reporter_name
+            ? (req.reporter_school_id ? `${req.reporter_name} (${req.reporter_school_id})` : req.reporter_name)
+            : "—");
     document.getElementById("rdReporter").textContent = repLabel;
-    document.getElementById("rdReporterEmail").textContent = req.reporter_email || "";
+    document.getElementById("rdReporterEmail").textContent = req.is_direct_request ? "" : (req.reporter_email || "");
     document.getElementById("rdLocation").textContent = `${req.ticket_building || "—"} · ${req.ticket_room || "—"}`;
     document.getElementById("rdTicketAsset").textContent = req.ticket_asset || "—";
 
@@ -382,7 +682,9 @@ function openRequestDetailModal(req) {
         ? new Date(req.ticket_created_at).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })
         : "";
     document.getElementById("rdTicketMeta").textContent = [req.ticket_category_name, filedDate].filter(Boolean).join(" · ") || "—";
-    document.getElementById("rdTicketDesc").textContent = req.ticket_description || "No description recorded.";
+    document.getElementById("rdTicketDesc").textContent = req.is_direct_request
+        ? "Initiated directly by Supply Office for inventory restocking or stockroom acquisition."
+        : (req.ticket_description || "No description recorded.");
 
     const photoWrap = document.getElementById("rdPhotoWrap");
     const photoImg = document.getElementById("rdPhotoImg");
@@ -465,6 +767,21 @@ function openRequestDetailModal(req) {
         b2.innerHTML = `<i class="bi bi-cash-coin me-1"></i> Request Budget`;
         b2.onclick = () => runAfterClose(openEscalateModal);
         actionsWrap.append(b1, b2);
+        if (!req.is_direct_request) {
+            const b3 = document.createElement("button");
+            b3.type = "button";
+            b3.className = "btn btn-sm btn-outline-danger fw-semibold";
+            b3.innerHTML = `<i class="bi bi-x-circle me-1"></i> Decline`;
+            b3.onclick = () => runAfterClose(openDeclineModal);
+            actionsWrap.appendChild(b3);
+        }
+    } else if (req.status === "budget_approved") {
+        const b1 = document.createElement("button");
+        b1.type = "button";
+        b1.className = "btn btn-sm btn-primary fw-semibold";
+        b1.innerHTML = `<i class="bi bi-bag-check me-1"></i> Place Order`;
+        b1.onclick = () => runAfterClose(openPlaceOrderModal);
+        actionsWrap.appendChild(b1);
     } else if (req.status === "ordered") {
         const b1 = document.createElement("button");
         b1.type = "button";
@@ -588,12 +905,115 @@ function openEscalateModal(req) {
     bootstrap.Modal.getOrCreateInstance(document.getElementById("escalateBudgetModal")).show();
 }
 
+function openDeclineModal(req) {
+    state.activeRequest = req;
+    hideFeedback("declineFormFeedback");
+    document.getElementById("declineSummaryText").textContent = `${req.request_code}: ${req.quantity}x ${req.item_name} (${req.ticket_code} · Requested by ${req.requester_name})`;
+    document.getElementById("declineReasonInput").value = "";
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("declineRequestModal")).show();
+}
+
+function openPlaceOrderModal(req) {
+    state.activeRequest = req;
+    hideFeedback("placeOrderFeedback");
+    const refInput = document.getElementById("placeOrderRefInput");
+    refInput.classList.remove("is-invalid");
+    refInput.value = "";
+    document.getElementById("placeOrderEtaInput").value = "";
+    document.getElementById("placeOrderRemarksInput").value = "";
+    const approvedTxt = req.budget_request?.approved_amount !== null && req.budget_request?.approved_amount !== undefined
+        ? ` · Approved: ${fmtCurrency(req.budget_request.approved_amount)}`
+        : "";
+    document.getElementById("placeOrderSummaryText").textContent = `${req.request_code}: ${req.quantity}x ${req.item_name} (${req.ticket_code}${approvedTxt})`;
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("placeOrderModal")).show();
+}
+
+function clearArriveFormErrors() {
+    hideFeedback("arriveFormFeedback");
+    ["arriveBrandInput", "arriveSellerInput", "arriveContactInput", "arriveWarrantyInput"].forEach((id) => {
+        document.getElementById(id)?.classList.remove("is-invalid");
+    });
+}
+
 function openArriveModal(req) {
     state.activeRequest = req;
+    clearArriveFormErrors();
+    const isDirect = Boolean(req.is_direct_request);
+    const isDirectSpare = isDirect && req.request_type === "spare_part";
+
     document.getElementById("arriveSummaryText").textContent = `${req.request_code}: ${req.quantity}x ${req.item_name} (Ref: ${req.budget_request?.order_reference || "—"})`;
+    document.getElementById("arriveSpareRestockHint").hidden = !isDirectSpare;
+    document.getElementById("arriveAssetFieldsWrap").hidden = isDirectSpare;
+    document.getElementById("arriveIssueNowWrap").hidden = isDirect;
+    document.getElementById("arriveBrandInput").value = "";
+    document.getElementById("arriveSellerInput").value = "";
+    document.getElementById("arriveContactInput").value = "";
+    document.getElementById("arriveWarrantyInput").value = "";
     document.getElementById("arriveRemarksInput").value = "";
-    document.getElementById("arriveIssueNow").checked = true;
+    document.getElementById("arriveIssueNow").checked = !isDirect;
     bootstrap.Modal.getOrCreateInstance(document.getElementById("arriveModal")).show();
+}
+
+function syncDirectRequestFields() {
+    const reqType = document.getElementById("drTypeSelect")?.value || "spare_part";
+    const isSpare = reqType === "spare_part";
+    const existingWrap = document.getElementById("drExistingPartWrap");
+    const existingSel = document.getElementById("drExistingPartSelect");
+    const catWrap = document.getElementById("drCatWrap");
+    const catSel = document.getElementById("drCatSelect");
+    const unitWrap = document.getElementById("drUnitWrap");
+    const unitSel = document.getElementById("drUnitSelect");
+    const nameInput = document.getElementById("drItemNameInput");
+
+    if (existingWrap) existingWrap.hidden = !isSpare;
+    if (unitWrap) unitWrap.hidden = !isSpare;
+    if (catWrap) catWrap.className = isSpare ? "col-6" : "col-12";
+
+    const selectedPartId = isSpare ? (existingSel?.value || "") : "";
+    const part = selectedPartId
+        ? state.parts.find((p) => String(p.id) === String(selectedPartId))
+        : null;
+    if (part) {
+        if (nameInput) nameInput.value = part.name || "";
+        if (catSel && part.category_id) catSel.value = String(part.category_id);
+        if (catSel) catSel.disabled = true;
+        if (unitSel && part.unit) {
+            if (!Array.from(unitSel.options).some((o) => o.value === part.unit)) {
+                const opt = document.createElement("option");
+                opt.value = part.unit;
+                opt.textContent = part.unit;
+                unitSel.appendChild(opt);
+            }
+            unitSel.value = part.unit;
+        }
+        if (unitSel) unitSel.disabled = true;
+    } else {
+        if (catSel) catSel.disabled = false;
+        if (unitSel) unitSel.disabled = false;
+    }
+}
+
+function openDirectRequestModal() {
+    hideFeedback("directReqFeedback");
+    ["drItemNameInput", "drDeptSelect", "drCatSelect", "drQtyInput", "drCostInput", "drNotesInput"].forEach((id) => {
+        document.getElementById(id)?.classList.remove("is-invalid");
+    });
+
+    const partSel = document.getElementById("drExistingPartSelect");
+    if (partSel) {
+        partSel.innerHTML = `<option value="">-- Request New Spare Part --</option>` +
+            state.parts.map((p) => `<option value="${p.id}">${escapeHtml(p.sku)} · ${escapeHtml(p.name)} (Stock: ${p.quantity_on_hand} ${escapeHtml(p.unit || "pcs")})</option>`).join("");
+        partSel.value = "";
+    }
+
+    document.getElementById("drTypeSelect").value = "spare_part";
+    document.getElementById("drItemNameInput").value = "";
+    document.getElementById("drQtyInput").value = "1";
+    document.getElementById("drCostInput").value = "";
+    document.getElementById("drNotesInput").value = "";
+    document.getElementById("drUnitSelect").value = "pcs";
+    syncDirectRequestFields();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("directRequestModal")).show();
 }
 
 function categorySkuPrefix(categoryName) {
@@ -675,12 +1095,11 @@ function openAssetModal(asset = null) {
     tagInput.value = asset?.asset_tag || "";
     tagInput.readOnly = Boolean(asset);
     document.getElementById("assetNameInput").value = asset?.name || "";
+    document.getElementById("assetBrandInput").value = asset?.brand || "";
     if (asset?.category_id) document.getElementById("assetCatSelect").value = String(asset.category_id);
-    if (asset?.department_id) document.getElementById("assetDeptSelect").value = String(asset.department_id);
-    document.getElementById("assetBuildingInput").value = asset?.building || "";
-    document.getElementById("assetRoomInput").value = asset?.room || "";
     document.getElementById("assetSerialInput").value = asset?.serial_number || "";
     document.getElementById("assetSupplierInput").value = asset?.supplier || "";
+    document.getElementById("assetSupplierContactInput").value = asset?.supplier_contact || "";
     document.getElementById("assetPurchaseDate").value = asset?.purchase_date || "";
     document.getElementById("assetWarrantyDate").value = asset?.warranty_expires_at || "";
     bootstrap.Modal.getOrCreateInstance(document.getElementById("assetModal")).show();
@@ -745,6 +1164,92 @@ function initHandlers() {
         t3 = setTimeout(() => { state.assetSearch = e.target.value; loadAssets(); }, 250);
     });
 
+    document.getElementById("btnNewDirectRequest")?.addEventListener("click", openDirectRequestModal);
+    document.getElementById("drTypeSelect")?.addEventListener("change", () => {
+        hideFeedback("directReqFeedback");
+        syncDirectRequestFields();
+    });
+    document.getElementById("drExistingPartSelect")?.addEventListener("change", () => {
+        hideFeedback("directReqFeedback");
+        syncDirectRequestFields();
+    });
+
+    const directReqForm = document.getElementById("directRequestForm");
+    directReqForm?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideFeedback("directReqFeedback");
+        ["drItemNameInput", "drDeptSelect", "drCatSelect", "drQtyInput", "drCostInput", "drNotesInput"].forEach((id) => {
+            document.getElementById(id)?.classList.remove("is-invalid");
+        });
+
+        const showDirectErr = (inputId, msg) => {
+            const el = document.getElementById(inputId);
+            el?.classList.add("is-invalid");
+            el?.focus();
+            showFeedback("directReqFeedback", msg, "error");
+        };
+
+        const requestType = document.getElementById("drTypeSelect").value;
+        const isSpare = requestType === "spare_part";
+        const sparePartId = isSpare ? (document.getElementById("drExistingPartSelect").value || null) : null;
+        const itemName = document.getElementById("drItemNameInput").value.trim();
+        const deptId = Number(document.getElementById("drDeptSelect").value);
+        const catId = Number(document.getElementById("drCatSelect").value);
+        const unit = document.getElementById("drUnitSelect").value || "pcs";
+        const qty = Number(document.getElementById("drQtyInput").value);
+        const estCost = Number(document.getElementById("drCostInput").value);
+        const notes = document.getElementById("drNotesInput").value.trim();
+
+        if (!deptId) {
+            showDirectErr("drDeptSelect", "Please select a department budget (configure departments in Budget Office first if empty).");
+            return;
+        }
+        if (itemName.length < 2) {
+            showDirectErr("drItemNameInput", "Item name must be at least 2 characters.");
+            return;
+        }
+        if (!sparePartId && !catId) {
+            showDirectErr("drCatSelect", "Please select a category.");
+            return;
+        }
+        if (!Number.isInteger(qty) || qty < 1 || qty > 500) {
+            showDirectErr("drQtyInput", "Quantity must be a whole number between 1 and 500.");
+            return;
+        }
+        if (!Number.isFinite(estCost) || estCost <= 0) {
+            showDirectErr("drCostInput", "Estimated cost must be greater than 0.");
+            return;
+        }
+        if (notes.length < 5) {
+            showDirectErr("drNotesInput", "Please enter quotation/purpose notes (at least 5 characters).");
+            return;
+        }
+
+        const btn = document.getElementById("btnSubmitDirectRequest");
+        setButtonLoading(btn, true, "Submit to Budget Office");
+        try {
+            const created = await supplyService.createDirectRequest(state.session.accessToken, {
+                request_type: requestType,
+                spare_part_id: sparePartId,
+                item_name: itemName,
+                category_id: sparePartId ? null : catId,
+                unit: isSpare ? unit : "pcs",
+                quantity: qty,
+                department_id: deptId,
+                estimated_cost: estCost,
+                quotation_notes: notes,
+            });
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("directRequestModal")).hide();
+            applyUpdatedPartsRequest(created, { isNew: true });
+            showToast("Request submitted to Budget Office for approval.", "success");
+            emitLiveSync("tickets");
+        } catch (err) {
+            showFeedback("directReqFeedback", err.message || "Unable to submit request.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Submit to Budget Office");
+        }
+    });
+
     document.getElementById("btnAddPart")?.addEventListener("click", () => openPartModal(null));
     document.getElementById("partCatSelect")?.addEventListener("change", updateAutoSkuPreview);
     document.getElementById("btnAddAsset")?.addEventListener("click", () => openAssetModal(null));
@@ -804,17 +1309,34 @@ function initHandlers() {
         }
 
         const btn = document.getElementById("btnConfirmIssue");
+        const prevStatus = state.activeRequest.status;
         setButtonLoading(btn, true, "Issue to Maintenance");
         try {
-            await supplyService.issueRequest(state.session.accessToken, state.activeRequest.id, {
+            const selectedAssetId = document.getElementById("issueAssetSelect").value || null;
+            const updated = await supplyService.issueRequest(state.session.accessToken, state.activeRequest.id, {
                 spare_part_id: matchedPart ? matchedPart.id : null,
-                asset_id: document.getElementById("issueAssetSelect").value || null,
+                asset_id: selectedAssetId,
                 supply_remarks: document.getElementById("issueRemarksInput").value.trim() || null,
             });
             bootstrap.Modal.getOrCreateInstance(document.getElementById("issueModal")).hide();
+            applyUpdatedPartsRequest(updated, { prevStatus });
             showToast("Parts approved and issued to Maintenance.", "success");
             emitLiveSync("tickets");
-            await Promise.all([loadRequests(), loadCatalogs()]);
+            if (selectedAssetId || state.activeRequest.asset_id) {
+                const aid = selectedAssetId || state.activeRequest.asset_id;
+                const aIdx = state.assets.findIndex((a) => String(a.id) === String(aid));
+                if (aIdx >= 0 && updated) {
+                    state.assets[aIdx] = {
+                        ...state.assets[aIdx],
+                        building: updated.ticket_building || state.assets[aIdx].building,
+                        room: updated.ticket_room || state.assets[aIdx].room,
+                        department_id: updated.department_id ?? state.assets[aIdx].department_id,
+                        department_name: updated.department_name || state.assets[aIdx].department_name,
+                    };
+                    writeSupplyCache({ assets: state.assets });
+                    if (state.activeView === "viewAssets") renderAssetsTable(getFilteredAssets());
+                }
+            }
         } catch (err) {
             showFeedback("issueFormFeedback", err.message || "Unable to issue parts.", "error");
         } finally {
@@ -822,21 +1344,45 @@ function initHandlers() {
         }
     });
 
+    document.getElementById("declineRequestForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!state.activeRequest) return;
+        hideFeedback("declineFormFeedback");
+        const btn = document.getElementById("btnConfirmDeclineRequest");
+        const prevStatus = state.activeRequest.status;
+        setButtonLoading(btn, true, "Decline Request");
+        try {
+            const note = document.getElementById("declineReasonInput").value.trim() || null;
+            const updated = await supplyService.declineRequest(state.session.accessToken, state.activeRequest.id, {
+                supply_remarks: note,
+            });
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("declineRequestModal")).hide();
+            applyUpdatedPartsRequest(updated, { prevStatus });
+            showToast("Request declined. Maintenance personnel notified.", "info");
+            emitLiveSync("tickets");
+        } catch (err) {
+            showFeedback("declineFormFeedback", err.message || "Unable to decline request.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Decline Request");
+        }
+    });
+
     document.getElementById("escalateBudgetForm")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!state.activeRequest) return;
         const btn = document.getElementById("btnConfirmEscalate");
+        const prevStatus = state.activeRequest.status;
         setButtonLoading(btn, true, "Submit to Budget Office");
         try {
-            await supplyService.requestBudget(state.session.accessToken, state.activeRequest.id, {
+            const updated = await supplyService.requestBudget(state.session.accessToken, state.activeRequest.id, {
                 department_id: Number(document.getElementById("escDeptSelect").value),
                 estimated_cost: Number(document.getElementById("escCostInput").value),
                 quotation_notes: document.getElementById("escQuoteInput").value.trim(),
             });
             bootstrap.Modal.getOrCreateInstance(document.getElementById("escalateBudgetModal")).hide();
+            applyUpdatedPartsRequest(updated, { prevStatus });
             showToast("Budget request submitted to Budget Office.", "success");
             emitLiveSync("tickets");
-            loadRequests();
         } catch (err) {
             showToast(err.message || "Unable to submit budget request.", "error");
         } finally {
@@ -844,22 +1390,128 @@ function initHandlers() {
         }
     });
 
-    document.getElementById("arriveForm")?.addEventListener("submit", async (e) => {
+    const placeOrderRefEl = document.getElementById("placeOrderRefInput");
+    placeOrderRefEl?.addEventListener("input", () => {
+        placeOrderRefEl.classList.remove("is-invalid");
+        hideFeedback("placeOrderFeedback");
+    });
+    document.getElementById("placeOrderForm")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!state.activeRequest) return;
+        hideFeedback("placeOrderFeedback");
+        placeOrderRefEl?.classList.remove("is-invalid");
+        const orderRef = placeOrderRefEl?.value.trim() || "";
+        if (orderRef.length < 2) {
+            placeOrderRefEl?.classList.add("is-invalid");
+            placeOrderRefEl?.focus();
+            showFeedback("placeOrderFeedback", "PO / Order reference must be at least 2 characters.", "error");
+            return;
+        }
+        const btn = document.getElementById("btnConfirmPlaceOrder");
+        const prevStatus = state.activeRequest.status;
+        setButtonLoading(btn, true, "Place Order");
+        try {
+            const updated = await supplyService.placeOrder(state.session.accessToken, state.activeRequest.id, {
+                order_reference: orderRef,
+                expected_delivery_date: document.getElementById("placeOrderEtaInput").value || null,
+                supply_remarks: document.getElementById("placeOrderRemarksInput").value.trim() || null,
+            });
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("placeOrderModal")).hide();
+            applyUpdatedPartsRequest(updated, { prevStatus });
+            showToast("Order placed! Tracking delivery.", "success");
+            emitLiveSync("tickets");
+        } catch (err) {
+            showFeedback("placeOrderFeedback", err.message || "Unable to place order.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Place Order");
+        }
+    });
+
+    const arriveFormEl = document.getElementById("arriveForm");
+    arriveFormEl?.addEventListener("input", clearArriveFormErrors);
+    arriveFormEl?.addEventListener("change", clearArriveFormErrors);
+    arriveFormEl?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!state.activeRequest) return;
+        clearArriveFormErrors();
+
+        const showArriveError = (inputId, message) => {
+            const el = document.getElementById(inputId);
+            el?.classList.add("is-invalid");
+            el?.focus();
+            showFeedback("arriveFormFeedback", message, "error");
+        };
+
+        const isDirect = Boolean(state.activeRequest.is_direct_request);
+        const isDirectSpare = isDirect && state.activeRequest.request_type === "spare_part";
+        const brand = document.getElementById("arriveBrandInput").value.trim();
+        const warrantyDate = document.getElementById("arriveWarrantyInput").value.trim();
+        const seller = document.getElementById("arriveSellerInput").value.trim();
+        const contact = document.getElementById("arriveContactInput").value.trim();
+
+        if (!isDirectSpare) {
+            if (!brand) {
+                showArriveError("arriveBrandInput", "Brand is required.");
+                return;
+            }
+            if (!warrantyDate) {
+                showArriveError("arriveWarrantyInput", "Warranty expiration date is required.");
+                return;
+            }
+            if (seller.length < 2) {
+                showArriveError("arriveSellerInput", "Seller / supplier name must be at least 2 characters.");
+                return;
+            }
+            if (contact.length < 5) {
+                showArriveError("arriveContactInput", "Contact number must be at least 5 characters.");
+                return;
+            }
+        }
+
         const btn = document.getElementById("btnConfirmArrive");
+        const prevStatus = state.activeRequest.status;
         setButtonLoading(btn, true, "Confirm Arrival");
         try {
-            await supplyService.markArrived(state.session.accessToken, state.activeRequest.id, {
+            const arrivePayload = {
                 supply_remarks: document.getElementById("arriveRemarksInput").value.trim() || null,
-                issue_immediately: document.getElementById("arriveIssueNow").checked,
-            });
+                issue_immediately: isDirect ? false : document.getElementById("arriveIssueNow").checked,
+            };
+            if (!isDirectSpare) {
+                arrivePayload.brand = brand;
+                arrivePayload.supplier = seller;
+                arrivePayload.supplier_contact = contact;
+                arrivePayload.warranty_expires_at = warrantyDate;
+            }
+            const updated = await supplyService.markArrived(state.session.accessToken, state.activeRequest.id, arrivePayload);
             bootstrap.Modal.getOrCreateInstance(document.getElementById("arriveModal")).hide();
-            showToast("Item arrival recorded.", "success");
+            applyUpdatedPartsRequest(updated, { prevStatus });
+            showToast(
+                isDirectSpare
+                    ? "Spare parts received and added to Spare Parts Inventory."
+                    : "Item arrival recorded and added to Assets & Warranty.",
+                "success"
+            );
             emitLiveSync("tickets");
-            loadRequests();
+            // Keep off-screen catalog cache synced when a new spare part or asset was auto-registered
+            if (isDirectSpare) {
+                supplyService.listParts(state.session.accessToken).then((parts) => {
+                    if (parts) {
+                        state.parts = parts;
+                        state.stats.low_stock_parts = parts.filter((p) => p.is_low_stock).length;
+                        renderSupplyStats();
+                        writeSupplyCache({ parts, stats: state.stats });
+                    }
+                }).catch(() => {});
+            } else {
+                supplyService.listAssets(state.session.accessToken).then((assets) => {
+                    if (assets) {
+                        state.assets = assets;
+                        writeSupplyCache({ assets });
+                    }
+                }).catch(() => {});
+            }
         } catch (err) {
-            showToast(err.message || "Unable to record arrival.", "error");
+            showFeedback("arriveFormFeedback", err.message || "Unable to record arrival.", "error");
         } finally {
             setButtonLoading(btn, false, "Confirm Arrival");
         }
@@ -924,8 +1576,9 @@ function initHandlers() {
         const btn = document.getElementById("btnSavePart");
         setButtonLoading(btn, true, "Save Spare Part");
         try {
+            let saved;
             if (isEdit) {
-                await supplyService.updatePart(state.session.accessToken, state.editingPart.id, {
+                saved = await supplyService.updatePart(state.session.accessToken, state.editingPart.id, {
                     name: partName,
                     category_id: categoryId,
                     unit: document.getElementById("partUnitInput").value.trim() || "pcs",
@@ -933,7 +1586,7 @@ function initHandlers() {
                     unit_cost: unitCost,
                 });
             } else {
-                await supplyService.createPart(state.session.accessToken, {
+                saved = await supplyService.createPart(state.session.accessToken, {
                     name: partName,
                     category_id: categoryId,
                     unit: document.getElementById("partUnitInput").value.trim() || "pcs",
@@ -942,8 +1595,16 @@ function initHandlers() {
                 });
             }
             bootstrap.Modal.getOrCreateInstance(document.getElementById("partModal")).hide();
+            applyUpdatedPart(saved);
             showToast("Spare part saved.", "success");
-            await Promise.all([loadInventory(), loadCatalogs(), loadRequests({ silent: true })]);
+            // Silently refresh ledger table when visible
+            supplyService.listTransactions(state.session.accessToken).then((txs) => {
+                if (txs) {
+                    state.transactions = txs;
+                    renderTransactionsTable(txs);
+                    writeSupplyCache({ transactions: txs.slice(0, 25) });
+                }
+            }).catch(() => {});
         } catch (err) {
             showFeedback("partFormFeedback", err.message || "Unable to save spare part.", "error");
         } finally {
@@ -955,13 +1616,14 @@ function initHandlers() {
         if (!state.deletingPart) return;
         hideFeedback("deletePartFeedback");
         const btn = document.getElementById("btnConfirmDeletePart");
+        const deletedId = state.deletingPart.id;
         setButtonLoading(btn, true, "Delete Spare Part");
         try {
-            await supplyService.deletePart(state.session.accessToken, state.deletingPart.id);
+            await supplyService.deletePart(state.session.accessToken, deletedId);
             bootstrap.Modal.getOrCreateInstance(document.getElementById("deletePartConfirmModal")).hide();
             state.deletingPart = null;
+            removeDeletedPart(deletedId);
             showToast("Spare part deleted.", "success");
-            await Promise.all([loadInventory(), loadCatalogs(), loadRequests({ silent: true })]);
         } catch (err) {
             showFeedback("deletePartFeedback", err.message || "Unable to delete spare part.", "error");
         } finally {
@@ -976,26 +1638,26 @@ function initHandlers() {
         try {
             const payload = {
                 name: document.getElementById("assetNameInput").value.trim(),
+                brand: document.getElementById("assetBrandInput").value.trim() || null,
                 category_id: Number(document.getElementById("assetCatSelect").value),
-                department_id: Number(document.getElementById("assetDeptSelect").value),
-                building: document.getElementById("assetBuildingInput").value.trim(),
-                room: document.getElementById("assetRoomInput").value.trim(),
                 serial_number: document.getElementById("assetSerialInput").value.trim() || null,
                 supplier: document.getElementById("assetSupplierInput").value.trim() || null,
+                supplier_contact: document.getElementById("assetSupplierContactInput").value.trim() || null,
                 purchase_date: document.getElementById("assetPurchaseDate").value || null,
                 warranty_expires_at: document.getElementById("assetWarrantyDate").value || null,
             };
+            let saved;
             if (state.editingAsset) {
-                await supplyService.updateAsset(state.session.accessToken, state.editingAsset.id, payload);
+                saved = await supplyService.updateAsset(state.session.accessToken, state.editingAsset.id, payload);
             } else {
-                await supplyService.createAsset(state.session.accessToken, {
+                saved = await supplyService.createAsset(state.session.accessToken, {
                     ...payload,
                     asset_tag: document.getElementById("assetTagInput").value.trim(),
                 });
             }
             bootstrap.Modal.getOrCreateInstance(document.getElementById("assetModal")).hide();
+            applyUpdatedAsset(saved);
             showToast("Asset record saved.", "success");
-            await Promise.all([loadAssets(), loadCatalogs()]);
         } catch (err) {
             showToast(err.message || "Unable to save asset.", "error");
         } finally {
@@ -1103,6 +1765,7 @@ function initHandlers() {
 
     const handleLogout = async (e) => {
         e.preventDefault();
+        clearSupplyCaches();
         await authService.logout(state.session.accessToken, "supply_office");
         clearPortalSession("supply_office");
         broadcastPortalLogout("supply_office", "logout");
@@ -1120,27 +1783,60 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderProfileUi(session.profile);
     initHandlers();
 
-    const verifyPromise = authService.getMe(session.accessToken).then((fresh) => {
-        updatePortalProfile("supply_office", fresh);
-        state.session.profile = fresh;
-        renderProfileUi(fresh);
-        return true;
-    }).catch((err) => {
-        if (err?.code === "SESSION_EXPIRED") return false;
-        expirePortalSession("supply_office", { broadcast: true, loginPath: "login.html" });
-        return false;
-    });
+    // Stale-while-revalidate: paint cached data immediately or show Bootstrap skeletons
+    const cached = readSupplyCache();
+    if (cached && Array.isArray(cached.requests)) {
+        state.stats = { ...state.stats, ...(cached.stats || {}) };
+        state.requests = cached.requests;
+        state.categories = cached.categories || [];
+        state.departments = cached.departments || [];
+        state.parts = cached.parts || [];
+        state.assets = cached.assets || [];
+        state.transactions = cached.transactions || [];
+        populateCatalogSelects();
+        renderSupplyStats();
+        renderRequests();
+    } else {
+        renderSupplySkeletons();
+    }
 
-    await Promise.all([verifyPromise, loadCatalogs(), loadRequests()]);
+    // Skip redundant /auth/me waterfall when a valid token & profile are already present in session
+    const bootTasks = [loadRequests({ silent: Boolean(cached) }), loadCatalogs()];
+    if (!session.profile || isAccessTokenExpiringSoon(session)) {
+        bootTasks.push(
+            authService.getMe(session.accessToken).then((fresh) => {
+                updatePortalProfile("supply_office", fresh);
+                state.session.profile = fresh;
+                renderProfileUi(fresh);
+            }).catch((err) => {
+                if (err?.code === "SESSION_EXPIRED") return;
+                if (err?.status === 401 || err?.status === 403) {
+                    expirePortalSession("supply_office", { broadcast: true, loginPath: "login.html" });
+                }
+            })
+        );
+    }
+
+    await Promise.all(bootTasks);
 
     const refresh = () => {
         if (document.visibilityState !== "visible") return;
         if (state.activeView === "viewRequests") loadRequests({ silent: true });
-        else if (state.activeView === "viewInventory") loadInventory();
-        else if (state.activeView === "viewAssets") loadAssets();
+        else if (state.activeView === "viewInventory") loadInventory({ silent: true });
+        else if (state.activeView === "viewAssets") loadAssets({ silent: true });
     };
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("focus", refresh);
-    onLiveSync(refresh);
-    setInterval(refresh, 8000);
+    onLiveSync(() => {
+        if (document.visibilityState !== "visible") return;
+        refresh();
+        supplyService.listDepartments(session.accessToken).then((depts) => {
+            if (depts) {
+                state.departments = depts;
+                populateCatalogSelects();
+                writeSupplyCache({ departments: depts });
+            }
+        }).catch(() => {});
+    });
+    setInterval(refresh, 15000);
 });
