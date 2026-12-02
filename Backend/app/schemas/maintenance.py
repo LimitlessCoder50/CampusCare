@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.auth import CategoryBadge
-from app.schemas.common import clean_optional_text, validate_optional_ph_phone
+from app.schemas.common import clean_optional_text, normalize_title_text, validate_optional_ph_phone
 from app.schemas.supply import PartsRequestSummary
 from app.schemas.ticket import TicketSummaryResponse, TicketUpdateItem
 
@@ -94,7 +94,7 @@ class MaintenanceStatusUpdateRequest(BaseModel):
     @field_validator("remarks", "resolution_notes")
     @classmethod
     def _clean_notes(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return clean_optional_text(value, multiline=True)
 
 
 class MaintenanceAvailabilityRequest(BaseModel):
@@ -124,4 +124,5 @@ class MaintenanceProfileUpdateRequest(BaseModel):
     @field_validator("department")
     @classmethod
     def _strip_department(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None

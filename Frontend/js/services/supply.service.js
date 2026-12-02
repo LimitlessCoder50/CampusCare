@@ -2,7 +2,7 @@
  * CampusCare V1 — Supply Office Service Layer
  */
 
-import { apiRequest } from "../core/http.js";
+import { apiRequest } from "../core/http.js?v=20261202c";
 
 function qs(paramsObj) {
     const p = new URLSearchParams();
@@ -26,6 +26,10 @@ export const supplyService = {
 
     async listDepartments(token) {
         return apiRequest("/supply/departments", { token });
+    },
+
+    async listLocations(token) {
+        return apiRequest("/locations", { token });
     },
 
     async listParts(token, { categoryId = null, search = null, lowStockOnly = false } = {}) {

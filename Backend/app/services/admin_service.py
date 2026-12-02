@@ -1,5 +1,6 @@
 """Administrator business logic: analytics, invites, personnel, users, categories & ticket oversight."""
 
+import asyncio
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -37,6 +38,8 @@ from app.schemas.admin import (
     AdminTicketDetail,
     AdminTicketSummary,
     AdminUserItem,
+    BuildingCreateRequest,
+    BuildingUpdateRequest,
     ChartSeriesItem,
     DepartmentCreateRequest,
     DepartmentResponse,
@@ -45,9 +48,13 @@ from app.schemas.admin import (
     MaintenanceInviteCreateRequest,
     OfficeInvitationResponse,
     OfficeInviteCreateRequest,
+    RoomBulkCreateRequest,
+    RoomBulkCreateResponse,
+    RoomCreateRequest,
+    RoomUpdateRequest,
 )
 from app.schemas.auth import ActorProfileResponse, CategoryBadge, OfficeRole
-from app.schemas.category import CategoryResponse
+from app.schemas.category import BuildingItem, CategoryResponse, RoomItem
 from app.schemas.common import format_display_name
 from app.schemas.ticket import TicketUpdateItem
 from app.services.audit_service import AuditService
@@ -1076,4 +1083,311 @@ class AdminService:
             ip_address=ip_address,
         )
         return DepartmentResponse(**existing)
+
+    # ── 8. Campus Buildings & Rooms Management (Admin-Only) ─────────────────
+
+    async def list_buildings(self) -> list[BuildingItem]:
+        buildings, rooms = await asyncio.gather(
+            self._categories.list_buildings(),
+            self._categories.list_rooms(),
+        )
+        rooms_by_bldg: dict[int, list[RoomItem]] = {}
+        for r in rooms:
+            bid = int(r["building_id"])
+            rooms_by_bldg.setdefault(bid, []).append(
+                RoomItem(
+                    id=int(r["id"]),
+                    building_id=bid,
+                    name=r["name"],
+                    is_active=bool(r.get("is_active", True)),
+                    created_at=str(r["created_at"]) if r.get("created_at") else None,
+                )
+            )
+        return [
+            BuildingItem(
+                id=int(b["id"]),
+                name=b["name"],
+                code=b.get("code"),
+                is_active=bool(b.get("is_active", True)),
+                created_at=str(b["created_at"]) if b.get("created_at") else None,
+                rooms=rooms_by_bldg.get(int(b["id"]), []),
+            )
+            for b in buildings
+        ]
+
+    async def create_building(
+        self,
+        admin: ActorProfileResponse,
+        payload: BuildingCreateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> BuildingItem:
+        existing = await self._categories.list_buildings()
+        if any(str(b["name"]).strip().lower() == payload.name.lower() for b in existing):
+            raise ConflictError(f"Building '{payload.name}' already exists.", code="BUILDING_EXISTS")
+        created = await self._categories.create_building(name=payload.name, code=payload.code)
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="BUILDING_CREATED",
+            entity_type="building",
+            entity_id=str(created["id"]),
+            metadata={"name": created["name"], "code": created.get("code")},
+            ip_address=ip_address,
+        )
+        return BuildingItem(
+            id=int(created["id"]),
+            name=created["name"],
+            code=created.get("code"),
+            is_active=bool(created.get("is_active", True)),
+            created_at=str(created["created_at"]) if created.get("created_at") else None,
+            rooms=[],
+        )
+
+    async def update_building(
+        self,
+        admin: ActorProfileResponse,
+        building_id: int,
+        payload: BuildingUpdateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> BuildingItem:
+        existing = await self._categories.get_building_by_id(building_id)
+        if not existing:
+            raise NotFoundError("Building not found.", code="BUILDING_NOT_FOUND")
+
+        fields_set = payload.model_fields_set
+        updates: dict[str, Any] = {}
+        if "name" in fields_set and payload.name is not None:
+            all_bldgs = await self._categories.list_buildings()
+            if any(
+                int(b["id"]) != int(building_id)
+                and str(b["name"]).strip().lower() == payload.name.lower()
+                for b in all_bldgs
+            ):
+                raise ConflictError(f"Another building named '{payload.name}' already exists.", code="BUILDING_EXISTS")
+            updates["name"] = payload.name
+        if "code" in fields_set:
+            updates["code"] = payload.code
+        if "is_active" in fields_set and payload.is_active is not None:
+            updates["is_active"] = payload.is_active
+
+        if updates:
+            updated = await self._categories.update_building(building_id, updates)
+            if updated:
+                existing = updated
+
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="BUILDING_UPDATED",
+            entity_type="building",
+            entity_id=str(building_id),
+            metadata=updates,
+            ip_address=ip_address,
+        )
+        rooms = await self._categories.list_rooms(building_id=building_id)
+        return BuildingItem(
+            id=int(existing["id"]),
+            name=existing["name"],
+            code=existing.get("code"),
+            is_active=bool(existing.get("is_active", True)),
+            created_at=str(existing["created_at"]) if existing.get("created_at") else None,
+            rooms=[
+                RoomItem(
+                    id=int(r["id"]),
+                    building_id=int(r["building_id"]),
+                    name=r["name"],
+                    is_active=bool(r.get("is_active", True)),
+                    created_at=str(r["created_at"]) if r.get("created_at") else None,
+                )
+                for r in rooms
+            ],
+        )
+
+    async def delete_building(
+        self,
+        admin: ActorProfileResponse,
+        building_id: int,
+        *,
+        ip_address: str | None = None,
+    ) -> dict[str, str]:
+        existing = await self._categories.get_building_by_id(building_id)
+        if not existing:
+            raise NotFoundError("Building not found.", code="BUILDING_NOT_FOUND")
+        await self._categories.delete_building(building_id)
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="BUILDING_DELETED",
+            entity_type="building",
+            entity_id=str(building_id),
+            metadata={"name": existing["name"]},
+            ip_address=ip_address,
+        )
+        return {"message": f"Building '{existing['name']}' deleted."}
+
+    async def create_room(
+        self,
+        admin: ActorProfileResponse,
+        payload: RoomCreateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> RoomItem:
+        bldg = await self._categories.get_building_by_id(payload.building_id)
+        if not bldg:
+            raise NotFoundError("Building not found.", code="BUILDING_NOT_FOUND")
+        siblings = await self._categories.list_rooms(building_id=payload.building_id)
+        if any(str(r["name"]).strip().lower() == payload.name.lower() for r in siblings):
+            raise ConflictError(
+                f"Room '{payload.name}' already exists in '{bldg['name']}'.",
+                code="ROOM_EXISTS",
+            )
+        created = await self._categories.create_room(building_id=payload.building_id, name=payload.name)
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="ROOM_CREATED",
+            entity_type="room",
+            entity_id=str(created["id"]),
+            metadata={"building_id": payload.building_id, "building_name": bldg["name"], "name": created["name"]},
+            ip_address=ip_address,
+        )
+        return RoomItem(
+            id=int(created["id"]),
+            building_id=int(created["building_id"]),
+            name=created["name"],
+            is_active=bool(created.get("is_active", True)),
+            created_at=str(created["created_at"]) if created.get("created_at") else None,
+        )
+
+    async def bulk_create_rooms(
+        self,
+        admin: ActorProfileResponse,
+        payload: RoomBulkCreateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> RoomBulkCreateResponse:
+        bldg = await self._categories.get_building_by_id(payload.building_id)
+        if not bldg:
+            raise NotFoundError("Building not found.", code="BUILDING_NOT_FOUND")
+
+        siblings = await self._categories.list_rooms(building_id=payload.building_id)
+        existing_keys = {str(r["name"]).strip().lower() for r in siblings}
+
+        seen_batch: set[str] = set()
+        to_create: list[str] = []
+        skipped: list[str] = []
+        for name in payload.names:
+            key = name.lower()
+            if key in seen_batch:
+                continue
+            seen_batch.add(key)
+            if key in existing_keys:
+                skipped.append(name)
+            else:
+                to_create.append(name)
+
+        if not to_create:
+            raise ConflictError(
+                f"All specified rooms already exist in '{bldg['name']}'.",
+                code="ROOM_EXISTS",
+            )
+
+        rows = await self._categories.create_rooms_bulk(
+            building_id=payload.building_id,
+            names=to_create,
+        )
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="ROOMS_BULK_CREATED",
+            entity_type="building",
+            entity_id=str(payload.building_id),
+            metadata={
+                "building_name": bldg["name"],
+                "created_count": len(rows),
+                "skipped_count": len(skipped),
+                "names": [r["name"] for r in rows],
+            },
+            ip_address=ip_address,
+        )
+        items = [
+            RoomItem(
+                id=int(r["id"]),
+                building_id=int(r["building_id"]),
+                name=r["name"],
+                is_active=bool(r.get("is_active", True)),
+                created_at=str(r["created_at"]) if r.get("created_at") else None,
+            )
+            for r in rows
+        ]
+        return RoomBulkCreateResponse(created=items, skipped=skipped)
+
+    async def update_room(
+        self,
+        admin: ActorProfileResponse,
+        room_id: int,
+        payload: RoomUpdateRequest,
+        *,
+        ip_address: str | None = None,
+    ) -> RoomItem:
+        existing = await self._categories.get_room_by_id(room_id)
+        if not existing:
+            raise NotFoundError("Room not found.", code="ROOM_NOT_FOUND")
+        fields_set = payload.model_fields_set
+        updates: dict[str, Any] = {}
+        if "name" in fields_set and payload.name is not None:
+            siblings = await self._categories.list_rooms(building_id=int(existing["building_id"]))
+            if any(
+                int(r["id"]) != int(room_id)
+                and str(r["name"]).strip().lower() == payload.name.lower()
+                for r in siblings
+            ):
+                raise ConflictError(f"Another room named '{payload.name}' already exists in this building.", code="ROOM_EXISTS")
+            updates["name"] = payload.name
+        if "is_active" in fields_set and payload.is_active is not None:
+            updates["is_active"] = payload.is_active
+        if updates:
+            updated = await self._categories.update_room(room_id, updates)
+            if updated:
+                existing = updated
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="ROOM_UPDATED",
+            entity_type="room",
+            entity_id=str(room_id),
+            metadata=updates,
+            ip_address=ip_address,
+        )
+        return RoomItem(
+            id=int(existing["id"]),
+            building_id=int(existing["building_id"]),
+            name=existing["name"],
+            is_active=bool(existing.get("is_active", True)),
+            created_at=str(existing["created_at"]) if existing.get("created_at") else None,
+        )
+
+    async def delete_room(
+        self,
+        admin: ActorProfileResponse,
+        room_id: int,
+        *,
+        ip_address: str | None = None,
+    ) -> dict[str, str]:
+        existing = await self._categories.get_room_by_id(room_id)
+        if not existing:
+            raise NotFoundError("Room not found.", code="ROOM_NOT_FOUND")
+        await self._categories.delete_room(room_id)
+        await self._audit.record(
+            actor_id=admin.id,
+            actor_role="admin",
+            action="ROOM_DELETED",
+            entity_type="room",
+            entity_id=str(room_id),
+            metadata={"building_id": existing["building_id"], "name": existing["name"]},
+            ip_address=ip_address,
+        )
+        return {"message": f"Room '{existing['name']}' deleted."}
 

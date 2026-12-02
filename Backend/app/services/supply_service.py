@@ -32,6 +32,7 @@ from app.schemas.supply import (
     InventoryTransactionResponse,
     LinkedBudgetSummary,
     PartsRequestArriveRequest,
+    PartsRequestBatchCreateRequest,
     PartsRequestCreateRequest,
     PartsRequestDeclineRequest,
     PartsRequestEscalateBudgetRequest,
@@ -51,6 +52,14 @@ from app.services.audit_service import AuditService
 
 
 MIN_SPARE_PART_STOCK_THRESHOLD = 2
+_ACTIVE_PROCUREMENT_STATUSES = {
+    "pending_supply",
+    "awaiting_budget",
+    "budget_approved",
+    "ordered",
+    "arrived",
+    "issued",
+}
 
 
 def _category_sku_prefix(category_name: str) -> str:
@@ -512,7 +521,7 @@ class SupplyService:
         tech = await self._maintenance.get_by_id(technician_id)
         if not tech or not tech.get("is_active", True):
             return
-        portal_url = f"{self._settings.frontend_base_url}/maintenance/login.html"
+        portal_url = f"{self._settings.frontend_base_url}/users/login.html"
         try:
             msg = build_procurement_alert_email(
                 to_email=tech["email"],
@@ -1054,11 +1063,136 @@ class SupplyService:
                 ("Item", f"{payload.quantity}x {payload.item_name}"),
                 ("Justification", payload.justification),
             ],
-            portal_path="/supply-office/login.html",
+            portal_path="/users/login.html",
             button_label="Open Supply Office Portal",
             accent_hex="#0F4C81",
         )
         return enriched[0]
+
+    async def create_parts_requests_batch_from_maintenance(
+        self,
+        personnel: ActorProfileResponse,
+        ticket_id: str,
+        payload: PartsRequestBatchCreateRequest,
+        *,
+        ip_address: str | None = None,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> list[PartsRequestSummary]:
+        asset_ids = [item.asset_id for item in payload.items if item.asset_id]
+        part_ids = [item.spare_part_id for item in payload.items if item.spare_part_id]
+        ticket, assets_map, parts_map = await asyncio.gather(
+            self._tickets.get_by_id(ticket_id),
+            self._supply.list_assets_by_ids(asset_ids) if asset_ids else asyncio.sleep(0, result={}),
+            self._supply.list_parts_by_ids(part_ids) if part_ids else asyncio.sleep(0, result={}),
+        )
+        if not ticket:
+            raise NotFoundError("Ticket not found.", code="TICKET_NOT_FOUND")
+        if str(ticket.get("assigned_to") or "") != personnel.id:
+            raise AuthorizationError(
+                "Only the assigned technician can request parts for this ticket.",
+                code="NOT_TICKET_ASSIGNEE",
+            )
+        if ticket.get("status") not in ("in_progress", "on_hold"):
+            raise ValidationError(
+                "Parts can only be requested while the ticket is In Progress or On Hold.",
+                code="INVALID_STATUS_TRANSITION",
+            )
+
+        rows_to_insert: list[dict[str, Any]] = []
+        for item in payload.items:
+            dept_id = payload.department_id
+            if item.asset_id:
+                asset = assets_map.get(item.asset_id)
+                if not asset:
+                    raise ValidationError("Selected asset record not found.", code="ASSET_NOT_FOUND")
+                if dept_id is None and asset.get("department_id") is not None:
+                    dept_id = int(asset["department_id"])
+            if item.spare_part_id and item.spare_part_id not in parts_map:
+                raise ValidationError("Selected spare part not found.", code="PART_NOT_FOUND")
+            rows_to_insert.append(
+                {
+                    "ticket_id": ticket_id,
+                    "requested_by": personnel.id,
+                    "asset_id": item.asset_id,
+                    "spare_part_id": item.spare_part_id,
+                    "department_id": dept_id,
+                    "request_type": item.request_type,
+                    "item_name": item.item_name,
+                    "quantity": item.quantity,
+                    "justification": payload.justification,
+                    "status": "pending_supply",
+                }
+            )
+
+        old_status = str(ticket["status"])
+        created_rows, *_ = await asyncio.gather(
+            self._supply.create_parts_requests_bulk(rows_to_insert),
+            self._tickets.update_ticket(ticket_id, {"status": "on_hold"}) if old_status == "in_progress" else asyncio.sleep(0),
+        )
+
+        summary_items = [
+            f"{r['quantity']}x {r['item_name']} ({r['request_code']})"
+            for r in created_rows
+        ]
+        remark = (
+            f"Requested {len(created_rows)} item{'s' if len(created_rows) != 1 else ''} from Supply Office: "
+            + ", ".join(summary_items)
+            + "."
+        )
+        _, _, enriched = await asyncio.gather(
+            self._tickets.add_ticket_update(
+                ticket_id=ticket_id,
+                actor_id=personnel.id,
+                actor_role="maintenance",
+                old_status=old_status,
+                new_status="on_hold",
+                remarks=remark,
+            ),
+            self._audit.record(
+                actor_id=personnel.id,
+                actor_role="maintenance",
+                action="PARTS_REQUEST_BATCH_CREATED" if len(created_rows) > 1 else "PARTS_REQUEST_CREATED",
+                entity_type="parts_request",
+                entity_id=str(created_rows[0]["id"]),
+                metadata={
+                    "ticket_code": ticket["ticket_code"],
+                    "count": len(created_rows),
+                    "request_codes": [r["request_code"] for r in created_rows],
+                    "items": [f"{r['quantity']}x {r['item_name']}" for r in created_rows],
+                },
+                ip_address=ip_address,
+            ),
+            self.enrich_parts_requests(
+                created_rows,
+                prefetched_tickets={str(ticket["id"]): ticket},
+                prefetched_assets=assets_map,
+                prefetched_parts=parts_map,
+                prefetched_budgets={},
+            ),
+        )
+
+        codes_label = ", ".join(r["request_code"] for r in created_rows)
+        await self._run_bg(
+            background_tasks,
+            self._notify_office_staff,
+            role="supply_office",
+            subject_title=(
+                f"New Supply Request ({len(created_rows)} items) — {ticket['ticket_code']}"
+                if len(created_rows) > 1
+                else f"New Parts Request {created_rows[0]['request_code']} ({ticket['ticket_code']})"
+            ),
+            intro_text=f"{personnel.display_name} requested parts/replacements for an active repair ticket:",
+            details=[
+                ("Request Code(s)", codes_label),
+                ("Ticket", f"{ticket['ticket_code']} ({ticket['building']} - {ticket['room']})"),
+                ("Items", ", ".join(f"{r['quantity']}x {r['item_name']}" for r in created_rows)),
+                ("Justification", payload.justification),
+            ],
+            portal_path="/users/login.html",
+            button_label="Open Supply Office Portal",
+            accent_hex="#0F4C81",
+        )
+        return enriched
 
     async def create_direct_request(
         self,
@@ -1178,7 +1312,7 @@ class SupplyService:
                 ("Item", f"{payload.quantity}x {item_name}"),
                 ("Estimated Cost", f"PHP {payload.estimated_cost:,.2f}"),
             ],
-            portal_path="/budget-office/login.html",
+            portal_path="/users/login.html",
             button_label="Open Budget Office Portal",
             accent_hex="#92400E",
         )
@@ -1501,14 +1635,30 @@ class SupplyService:
         qty = int(req.get("quantity") or 1)
         old_ticket_status = str(ticket.get("status") or "on_hold") if ticket else "on_hold"
         resumed = False
+        remaining_open = 0
         if ticket and old_ticket_status == "on_hold":
-            await self._tickets.update_ticket(str(ticket["id"]), {"status": "in_progress"})
-            new_ticket_status = "in_progress"
-            resumed = True
-            remark = (
-                f"Maintenance confirmed claim of {qty}x {req['item_name']} "
-                f"({req['request_code']}) — work automatically resumed."
+            sibling_reqs = await self._supply.list_parts_requests_by_ticket_ids([str(ticket["id"])])
+            remaining_open = sum(
+                1
+                for r in sibling_reqs
+                if str(r.get("id")) != str(request_id)
+                and str(r.get("status") or "") in _ACTIVE_PROCUREMENT_STATUSES
             )
+            if remaining_open == 0:
+                await self._tickets.update_ticket(str(ticket["id"]), {"status": "in_progress"})
+                new_ticket_status = "in_progress"
+                resumed = True
+                remark = (
+                    f"Maintenance confirmed claim of {qty}x {req['item_name']} "
+                    f"({req['request_code']}) — work automatically resumed."
+                )
+            else:
+                new_ticket_status = old_ticket_status
+                remark = (
+                    f"Maintenance confirmed claim of {qty}x {req['item_name']} "
+                    f"({req['request_code']}) — {remaining_open} other requested "
+                    f"item{'s' if remaining_open != 1 else ''} still pending."
+                )
         else:
             new_ticket_status = old_ticket_status
             remark = (
@@ -1679,7 +1829,7 @@ class SupplyService:
                 ("Item", f"{req['quantity']}x {req['item_name']}"),
                 ("Estimated Cost", f"PHP {payload.estimated_cost:,.2f}"),
             ],
-            portal_path="/budget-office/login.html",
+            portal_path="/users/login.html",
             button_label="Open Budget Office Portal",
             accent_hex="#92400E",
         )
@@ -1943,15 +2093,13 @@ class SupplyService:
             )
             return enriched[0]
 
-        # Ticket-linked arrivals and standalone Asset arrivals require Brand, Seller, Contact, and Warranty
+        # Ticket-linked arrivals and standalone Asset arrivals require Brand, Seller, and Contact (Warranty is optional)
         if not payload.brand:
             raise ValidationError("Brand is required when receiving this item.", code="ARRIVAL_DETAILS_REQUIRED")
         if not payload.supplier or len(payload.supplier) < 2:
             raise ValidationError("Seller / Supplier is required when receiving this item.", code="ARRIVAL_DETAILS_REQUIRED")
         if not payload.supplier_contact or len(payload.supplier_contact) < 5:
             raise ValidationError("Contact number is required when receiving this item.", code="ARRIVAL_DETAILS_REQUIRED")
-        if not payload.warranty_expires_at:
-            raise ValidationError("Warranty expiration date is required when receiving this item.", code="ARRIVAL_DETAILS_REQUIRED")
 
         # Standalone Supply Office asset arrival -> auto-register Unassigned asset(s) in Assets & Warranty
         if is_direct:
@@ -2120,6 +2268,7 @@ class SupplyService:
 
         qty = int(req.get("quantity") or 1)
         ticket_status = ticket.get("status") if ticket else "on_hold"
+        warranty_suffix = f", Warranty until {payload.warranty_expires_at}" if payload.warranty_expires_at else ""
         tasks: list[Any] = [
             self._supply.update_parts_request(request_id, update_fields),
             self._tickets.add_ticket_update(
@@ -2130,7 +2279,7 @@ class SupplyService:
                 new_status=ticket_status,
                 remarks=(
                     f"Ordered item arrived at Supply Office ({req['request_code']}: {payload.brand} {req['item_name']}, "
-                    f"Seller: {payload.supplier}, Warranty until {payload.warranty_expires_at})."
+                    f"Seller: {payload.supplier}{warranty_suffix})."
                 ),
             ),
             self._audit.record(

@@ -35,6 +35,7 @@ def hardened_env():
         supabase_service_role_key="service-test",
         ticket_rate_limit_per_hour=20,
         max_upload_size_mb=5,
+        sms_gateway_enabled=False,
     )
     fake_db = Phase2FakeSupabaseGateway()
     fake_email = Phase2FakeEmailProvider()

@@ -92,6 +92,17 @@
     width: 100%;
 }
 
+.chart-skeleton {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background: #FFFFFF;
+}
+
+.chart-skeleton[hidden] {
+    display: none !important;
+}
+
 /* ── Filter Toolbars & Search ─────────────────────────────────────────────── */
 .admin-toolbar {
     display: flex;

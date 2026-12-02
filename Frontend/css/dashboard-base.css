@@ -28,36 +28,15 @@ body.dashboard-body {
     overflow-x: hidden;
 }
 
-body.theme-maintenance {
-    --dash-maroon: #1E6B37;
-    --dash-maroon-hover: #14532D;
-    --dash-sidebar-bg: #1E6B37;
-    --dash-sidebar-active: #14532D;
-    --dash-sidebar-hover: rgba(255, 255, 255, 0.1);
-}
-
-body.theme-admin {
+body.theme-maintenance,
+body.theme-admin,
+body.theme-supply,
+body.theme-budget {
     --dash-maroon: #6B0F1A;
-    --dash-maroon-hover: #520A1A;
+    --dash-maroon-hover: #540B14;
     --dash-sidebar-bg: #6B0F1A;
     --dash-sidebar-active: #7E1523;
     --dash-sidebar-hover: rgba(255, 255, 255, 0.08);
-}
-
-body.theme-supply {
-    --dash-maroon: var(--cc-supply, #0F4C81);
-    --dash-maroon-hover: var(--cc-supply-dark, #0A3459);
-    --dash-sidebar-bg: var(--cc-supply, #0F4C81);
-    --dash-sidebar-active: var(--cc-supply-dark, #0A3459);
-    --dash-sidebar-hover: rgba(255, 255, 255, 0.1);
-}
-
-body.theme-budget {
-    --dash-maroon: var(--cc-budget, #92400E);
-    --dash-maroon-hover: var(--cc-budget-dark, #78350F);
-    --dash-sidebar-bg: var(--cc-budget, #92400E);
-    --dash-sidebar-active: var(--cc-budget-dark, #78350F);
-    --dash-sidebar-hover: rgba(255, 255, 255, 0.1);
 }
 
 .dashboard-app {

@@ -10,7 +10,7 @@ import {
     setButtonLoading,
     setFieldError,
     showFeedback,
-} from "../core/ui.js";
+} from "../core/ui.js?v=20261202n";
 import { authService } from "../services/auth.service.js";
 
 const PH_PHONE_RE = /^(?:\+639|639|09)\d{9}$/;
@@ -122,7 +122,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             });
             showFeedback("setupFeedback", "Account activated! Redirecting to Sign In…", "success");
             setTimeout(() => {
-                window.location.replace("login.html");
+                window.location.replace("../users/login.html");
             }, 1200);
         } catch (err) {
             setButtonLoading(submitBtn, false, "Activate Account");

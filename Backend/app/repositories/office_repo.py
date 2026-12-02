@@ -111,6 +111,12 @@ class OfficeRepository:
             filters={"token_hash": f"eq.{token_hash}"},
         )
 
+    async def get_pending_invitation_by_email(self, email: str) -> dict[str, Any] | None:
+        return await self._db.select_one(
+            "office_invitations",
+            filters={"email": f"eq.{email.strip().lower()}", "status": "eq.pending"},
+        )
+
     async def get_invitation_by_id(self, invitation_id: str) -> dict[str, Any] | None:
         return await self._db.select_one(
             "office_invitations",

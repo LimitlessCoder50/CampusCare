@@ -11,7 +11,7 @@ import {
     setButtonLoading,
     setFieldError,
     showFeedback,
-} from "../core/ui.js";
+} from "../core/ui.js?v=20261202n";
 import { authService } from "../services/auth.service.js";
 
 function showInvalidState(message) {

@@ -2,7 +2,7 @@
  * CampusCare V1 — Budget Office Service Layer
  */
 
-import { apiRequest } from "../core/http.js";
+import { apiRequest } from "../core/http.js?v=20261202c";
 
 function qs(paramsObj) {
     const p = new URLSearchParams();

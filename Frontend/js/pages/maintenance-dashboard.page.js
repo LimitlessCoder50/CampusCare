@@ -8,7 +8,7 @@ import {
     expirePortalSession,
     requirePortalSession,
     updatePortalProfile,
-} from "../core/session.js";
+} from "../core/session.js?v=20261202c";
 import {
     compressImageFile,
     emitLiveSync,
@@ -22,9 +22,9 @@ import {
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261201e";
-import { authService } from "../services/auth.service.js";
-import { maintenanceService } from "../services/maintenance.service.js?v=20261201c";
+} from "../core/ui.js?v=20261202n";
+import { authService } from "../services/auth.service.js?v=20261202c";
+import { maintenanceService } from "../services/maintenance.service.js?v=20261202k";
 
 const STATUS_LABELS = {
     pending: "Pending",
@@ -699,16 +699,23 @@ async function handleConfirmPartsClaim(requestId, btnEl, { reopenTicketId = null
     setButtonLoading(btnEl, true, buttonLabel);
     try {
         const updated = await maintenanceService.confirmPartsClaim(state.session.accessToken, requestId);
-        showToast("Claim confirmed! Work has automatically resumed.", "success");
         emitLiveSync("tickets");
         await refreshActiveTicketViews();
 
         const modalEl = document.getElementById("maintTicketModal");
         const targetTicketId = reopenTicketId || (state.activeTicket?.id === updated.ticket_id && modalEl?.classList.contains("show") ? updated.ticket_id : null);
+        let resumed = true;
         if (targetTicketId) {
             const fresh = await maintenanceService.getTicketDetail(state.session.accessToken, targetTicketId);
             populateTicketModal(fresh);
+            resumed = fresh.status === "in_progress";
         }
+        showToast(
+            resumed
+                ? "Claim confirmed! Work has automatically resumed."
+                : "Claim confirmed! Waiting on remaining requested item(s) before resuming.",
+            "success"
+        );
     } catch (err) {
         if (reopenTicketId) {
             showFeedback("mtActionFeedback", err.message || "Unable to confirm claim.", "error");
@@ -927,12 +934,81 @@ function populateTicketModal(detail) {
         }
         document.getElementById("mtResolutionInput").value = "";
         document.getElementById("mtHoldRemarks").value = "";
-        document.getElementById("mtPartItemName").value = "";
-        document.getElementById("mtPartQuantity").value = "1";
+        resetPartRows();
         document.getElementById("mtPartJustification").value = "";
         clearProofFile();
         showActionTab("resolve");
     }
+}
+
+const MAX_BATCH_PART_ITEMS = 10;
+
+function syncSubmitPartsBtnLabel() {
+    const btn = document.getElementById("btnSubmitPartsRequest");
+    const addBtn = document.getElementById("btnAddPartRow");
+    const list = document.getElementById("mtPartItemsList");
+    if (!list) return;
+    const rows = list.querySelectorAll(".mt-part-row");
+    rows.forEach((row) => {
+        const rmBtn = row.querySelector(".btn-remove-part-row");
+        if (rmBtn) rmBtn.hidden = rows.length <= 1;
+    });
+    if (addBtn) addBtn.disabled = rows.length >= MAX_BATCH_PART_ITEMS;
+    if (btn) {
+        const count = rows.length;
+        btn.innerHTML = count > 1
+            ? `<i class="bi bi-box-seam"></i> Submit ${count} Items`
+            : `<i class="bi bi-box-seam"></i> Submit Supply Request`;
+    }
+}
+
+function appendPartRow({ requestType = "spare_part", itemName = "", quantity = 1 } = {}) {
+    const list = document.getElementById("mtPartItemsList");
+    if (!list || list.querySelectorAll(".mt-part-row").length >= MAX_BATCH_PART_ITEMS) return null;
+
+    const row = document.createElement("div");
+    row.className = "mt-part-row p-2 bg-light border rounded-3";
+    row.innerHTML = `
+        <div class="row g-2 align-items-center">
+            <div class="col-md-4 col-12">
+                <select class="form-select form-select-sm mt-part-type" aria-label="Request Type">
+                    <option value="spare_part">Spare Part</option>
+                    <option value="asset_replacement">Full Replacement</option>
+                </select>
+            </div>
+            <div class="col-md-5 col-8">
+                <input type="text" class="form-control form-control-sm mt-part-name" maxlength="160"
+                    placeholder="e.g., RJ45 Connector, UTP Cable">
+            </div>
+            <div class="col-md-2 col-3">
+                <input type="number" class="form-control form-control-sm mt-part-qty" min="1" max="500" value="1"
+                    aria-label="Quantity">
+            </div>
+            <div class="col-md-1 col-1 text-end">
+                <button type="button" class="btn btn-sm btn-link text-danger p-0 btn-remove-part-row"
+                    title="Remove item" aria-label="Remove item" hidden>
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+        </div>
+    `;
+    row.querySelector(".mt-part-type").value = requestType;
+    row.querySelector(".mt-part-name").value = itemName;
+    row.querySelector(".mt-part-qty").value = String(quantity || 1);
+    row.querySelector(".btn-remove-part-row").addEventListener("click", () => {
+        row.remove();
+        syncSubmitPartsBtnLabel();
+    });
+    list.appendChild(row);
+    syncSubmitPartsBtnLabel();
+    return row;
+}
+
+function resetPartRows() {
+    const list = document.getElementById("mtPartItemsList");
+    if (!list) return;
+    list.innerHTML = "";
+    appendPartRow();
 }
 
 const PROCUREMENT_LABELS = {
@@ -957,6 +1033,46 @@ function renderProcurementRequests(requests) {
     if (!requests.length) {
         wrap.hidden = true;
         return;
+    }
+
+    const activeStatuses = new Set(["pending_supply", "awaiting_budget", "budget_approved", "ordered", "arrived", "issued"]);
+    const openCount = requests.filter((r) => activeStatuses.has(r.status)).length;
+    const readyToClaimReqs = requests.filter((r) => r.status === "issued");
+
+    if (readyToClaimReqs.length > 1 && state.activeTicket?.is_claimed_by_me) {
+        const bulkBar = document.createElement("div");
+        bulkBar.className = "p-2 bg-success-subtle border border-success-subtle rounded d-flex flex-wrap justify-content-between align-items-center gap-2 small";
+        const info = document.createElement("span");
+        info.className = "fw-semibold text-success-emphasis";
+        info.textContent = `${readyToClaimReqs.length} items are ready for pickup at Supply Office.`;
+        const claimAllBtn = document.createElement("button");
+        claimAllBtn.type = "button";
+        claimAllBtn.className = "btn btn-success btn-sm fw-semibold";
+        claimAllBtn.innerHTML = `<i class="bi bi-check2-all me-1"></i> Claim All Ready (${readyToClaimReqs.length})`;
+        claimAllBtn.addEventListener("click", async () => {
+            setButtonLoading(claimAllBtn, true, `Claim All Ready (${readyToClaimReqs.length})`);
+            try {
+                for (const r of readyToClaimReqs) {
+                    await maintenanceService.confirmPartsClaim(state.session.accessToken, r.id);
+                }
+                emitLiveSync("tickets");
+                await refreshActiveTicketViews();
+                const fresh = await maintenanceService.getTicketDetail(state.session.accessToken, state.activeTicket.id);
+                populateTicketModal(fresh);
+                showToast(
+                    fresh.status === "in_progress"
+                        ? `Claimed ${readyToClaimReqs.length} items! Work has automatically resumed.`
+                        : `Claimed ${readyToClaimReqs.length} items! Waiting on remaining item(s).`,
+                    "success"
+                );
+            } catch (err) {
+                showFeedback("mtActionFeedback", err.message || "Unable to claim all items.", "error");
+            } finally {
+                setButtonLoading(claimAllBtn, false, `Claim All Ready (${readyToClaimReqs.length})`);
+            }
+        });
+        bulkBar.append(info, claimAllBtn);
+        list.appendChild(bulkBar);
     }
 
     requests.forEach((req) => {
@@ -1013,7 +1129,7 @@ function renderProcurementRequests(requests) {
             retryBtn.innerHTML = `<i class="bi bi-arrow-repeat me-1"></i> Request Again`;
             retryBtn.addEventListener("click", () => {
                 showActionTab("parts");
-                const nameEl = document.getElementById("mtPartItemName");
+                const nameEl = document.querySelector("#mtPartItemsList .mt-part-name");
                 nameEl?.scrollIntoView({ behavior: "smooth", block: "center" });
                 nameEl?.focus();
             });
@@ -1025,18 +1141,22 @@ function renderProcurementRequests(requests) {
             const actionRow = document.createElement("div");
             actionRow.className = "mt-2 pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2";
 
+            const isLastOpen = openCount <= 1;
             const hint = document.createElement("span");
             hint.className = "text-success-emphasis fw-semibold";
-            hint.textContent = "Ready at Supply Office — confirm after pickup to resume work:";
+            hint.textContent = isLastOpen
+                ? "Ready at Supply Office — confirm after pickup to resume work:"
+                : "Ready at Supply Office — confirm pickup (other item(s) still pending):";
 
             const confirmBtn = document.createElement("button");
             confirmBtn.type = "button";
             confirmBtn.className = "btn btn-success btn-sm fw-semibold";
-            confirmBtn.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Confirm Claim &amp; Resume Work`;
+            const btnLabel = isLastOpen ? "Confirm Claim & Resume Work" : "Confirm Claim";
+            confirmBtn.innerHTML = `<i class="bi bi-check2-circle me-1"></i> ${btnLabel}`;
             confirmBtn.addEventListener("click", () =>
                 handleConfirmPartsClaim(req.id, confirmBtn, {
                     reopenTicketId: state.activeTicket.id,
-                    buttonLabel: "Confirm Claim & Resume Work",
+                    buttonLabel: btnLabel,
                 })
             );
 
@@ -1133,42 +1253,62 @@ function initModalHandlers() {
     document.getElementById("tabBtnParts")?.addEventListener("click", () => showActionTab("parts"));
     document.getElementById("btnCancelPartsTab")?.addEventListener("click", () => showActionTab("resolve"));
 
+    document.getElementById("btnAddPartRow")?.addEventListener("click", () => {
+        const added = appendPartRow();
+        added?.querySelector(".mt-part-name")?.focus();
+    });
+
     document.getElementById("btnSubmitPartsRequest")?.addEventListener("click", async function () {
         if (!state.activeTicket) return;
         hideFeedback("mtActionFeedback");
         const prevStatus = state.activeTicket.status;
-        const requestType = document.getElementById("mtPartType").value;
-        const itemName = document.getElementById("mtPartItemName").value.trim();
-        const quantity = Number.parseInt(document.getElementById("mtPartQuantity").value, 10);
         const departmentVal = document.getElementById("mtPartDepartment").value;
         const justification = document.getElementById("mtPartJustification").value.trim();
 
-        if (itemName.length < 2) {
-            showFeedback("mtActionFeedback", "Please enter the part or replacement item name.", "error");
-            return;
+        const rowEls = Array.from(document.querySelectorAll("#mtPartItemsList .mt-part-row"));
+        const items = [];
+        for (let i = 0; i < rowEls.length; i += 1) {
+            const row = rowEls[i];
+            const requestType = row.querySelector(".mt-part-type").value;
+            const itemName = row.querySelector(".mt-part-name").value.trim();
+            const quantity = Number.parseInt(row.querySelector(".mt-part-qty").value, 10);
+            if (itemName.length < 2) {
+                showFeedback("mtActionFeedback", `Item #${i + 1}: please enter a part or asset name (min 2 chars).`, "error");
+                row.querySelector(".mt-part-name").focus();
+                return;
+            }
+            if (!Number.isInteger(quantity) || quantity < 1) {
+                showFeedback("mtActionFeedback", `Item #${i + 1}: quantity must be at least 1.`, "error");
+                row.querySelector(".mt-part-qty").focus();
+                return;
+            }
+            items.push({
+                request_type: requestType,
+                item_name: itemName,
+                quantity,
+                spare_part_id: null,
+                asset_id: null,
+            });
         }
-        if (!Number.isInteger(quantity) || quantity < 1) {
-            showFeedback("mtActionFeedback", "Quantity must be at least 1.", "error");
+        if (!items.length) {
+            showFeedback("mtActionFeedback", "Please add at least one requested item.", "error");
             return;
         }
         if (justification.length < 5) {
-            showFeedback("mtActionFeedback", "Please explain why this item is needed (min 5 characters).", "error");
+            showFeedback("mtActionFeedback", "Please explain why these items are needed (min 5 characters).", "error");
             return;
         }
 
         const payload = {
-            request_type: requestType,
-            item_name: itemName,
-            quantity,
+            items,
             justification,
-            spare_part_id: null,
-            asset_id: null,
             department_id: departmentVal ? Number.parseInt(departmentVal, 10) : null,
         };
+        const btnLabel = items.length > 1 ? `Submit ${items.length} Items` : "Submit Supply Request";
 
-        setButtonLoading(this, true, "Submit Supply Request");
+        setButtonLoading(this, true, btnLabel);
         try {
-            await maintenanceService.createPartsRequest(
+            await maintenanceService.createPartsRequestsBatch(
                 state.session.accessToken,
                 state.activeTicket.id,
                 payload
@@ -1179,13 +1319,19 @@ function initModalHandlers() {
             );
             populateTicketModal(detail);
             applyTicketToQueue(detail, { oldStatus: prevStatus });
-            showToast(`${detail.ticket_code} supply request sent — ticket placed On Hold.`, "success");
+            showToast(
+                items.length > 1
+                    ? `${detail.ticket_code}: ${items.length} supply items requested — ticket placed On Hold.`
+                    : `${detail.ticket_code} supply request sent — ticket placed On Hold.`,
+                "success"
+            );
             emitLiveSync("tickets");
             loadQueue({ silent: true });
         } catch (err) {
             showFeedback("mtActionFeedback", err.message || "Unable to submit supply request.", "error");
         } finally {
-            setButtonLoading(this, false, "Submit Supply Request");
+            setButtonLoading(this, false, btnLabel);
+            syncSubmitPartsBtnLabel();
         }
     });
 
@@ -1431,14 +1577,14 @@ function initControls() {
         await authService.logout(state.session.accessToken, "maintenance");
         clearPortalSession("maintenance");
         broadcastPortalLogout("maintenance", "logout");
-        window.location.href = "login.html";
+        window.location.href = "../users/login.html";
     };
     document.getElementById("navLogout")?.addEventListener("click", handleLogout);
     document.getElementById("mobileLogoutBtn")?.addEventListener("click", handleLogout);
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-    const session = requirePortalSession("maintenance", "login.html");
+    const session = requirePortalSession("maintenance", "../users/login.html");
     if (!session) return;
     state.session = session;
 
@@ -1457,7 +1603,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         })
         .catch((err) => {
             if (err?.code === "SESSION_EXPIRED") return false;
-            expirePortalSession("maintenance", { broadcast: true, loginPath: "login.html" });
+            expirePortalSession("maintenance", { broadcast: true, loginPath: "../users/login.html" });
             return false;
         });
 

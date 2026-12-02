@@ -8,7 +8,7 @@ import {
     expirePortalSession,
     requirePortalSession,
     updatePortalProfile,
-} from "../core/session.js";
+} from "../core/session.js?v=20261202c";
 import {
     compressImageFile,
     emitLiveSync,
@@ -23,9 +23,9 @@ import {
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261201e";
-import { authService } from "../services/auth.service.js?v=20261123l";
-import { ticketService } from "../services/ticket.service.js?v=20261121b";
+} from "../core/ui.js?v=20261202n";
+import { authService } from "../services/auth.service.js?v=20261202c";
+import { ticketService } from "../services/ticket.service.js?v=20261202e";
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
@@ -42,6 +42,7 @@ const STATUS_LABELS = {
 const state = {
     session: null,
     categories: [],
+    locations: { buildings: [], assets: [] },
     myTickets: [],
     recentTickets: [],
     dashboardStats: { total: 0, pending: 0, on_hold: 0, in_progress: 0, resolved: 0, closed: 0, rejected: 0 },
@@ -131,8 +132,9 @@ function switchView(viewId) {
         loadAlerts();
     } else if (viewId === "viewTickets") {
         loadMyTickets();
-    } else if (viewId === "viewReport" && !state.categories.length) {
-        loadCategories();
+    } else if (viewId === "viewReport") {
+        if (!state.categories.length) loadCategories();
+        if (!state.locations.buildings.length) loadLocations();
     }
 }
 
@@ -543,6 +545,11 @@ function setCategoryMenuOpen(isOpen) {
     if (!btn || !menu) return;
     menu.hidden = !isOpen;
     btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    if (isOpen) {
+        const opts = Array.from(menu.querySelectorAll(".rp-select-option"));
+        const selIdx = opts.findIndex((o) => o.classList.contains("selected"));
+        setMenuActiveIndex(menu, selIdx >= 0 ? selIdx : 0);
+    }
 }
 
 function selectCategoryOption(cat) {
@@ -579,7 +586,7 @@ async function loadCategories() {
         state.categories = categories;
         menuEl.innerHTML = "";
 
-        categories.forEach((cat) => {
+        categories.forEach((cat, idx) => {
             const opt = document.createElement("button");
             opt.type = "button";
             opt.className = "rp-select-option";
@@ -593,11 +600,264 @@ async function loadCategories() {
             check.hidden = true;
 
             opt.append(label, check);
+            opt.addEventListener("mouseenter", () => setMenuActiveIndex(menuEl, idx));
             opt.addEventListener("click", () => selectCategoryOption(cat));
             menuEl.appendChild(opt);
         });
     } catch (err) {
         showToast(err.message || "Unable to load problem categories.", "error");
+    }
+}
+
+const MAX_LOCATION_SUGGESTIONS = 3;
+
+function compactLocationKey(str) {
+    return String(str || "")
+        .toLowerCase()
+        .replace(/^rm\.?(?=\s*\d)/, "room")
+        .replace(/[^a-z0-9]/g, "");
+}
+
+function findMatchingBuilding(rawInput) {
+    const raw = String(rawInput || "").trim().toLowerCase();
+    if (!raw) return null;
+    const compact = compactLocationKey(raw);
+    return (state.locations.buildings || []).find((b) => {
+        const bName = String(b.name || "").trim().toLowerCase();
+        const bCode = String(b.code || "").trim().toLowerCase();
+        return bName === raw || (bCode && bCode === raw) || compactLocationKey(bName) === compact;
+    }) || null;
+}
+
+function filterTopSuggestions(items, query, getLabel, getExtra = () => "") {
+    const qRaw = String(query || "").trim().toLowerCase();
+    const qCompact = compactLocationKey(qRaw);
+    if (!qRaw) return items.slice(0, MAX_LOCATION_SUGGESTIONS);
+
+    const scored = [];
+    items.forEach((item) => {
+        const label = String(getLabel(item) || "");
+        const extra = String(getExtra(item) || "");
+        const lRaw = label.toLowerCase();
+        const eRaw = extra.toLowerCase();
+        const lCompact = compactLocationKey(label);
+        const eCompact = compactLocationKey(extra);
+
+        let rank = 99;
+        if (lRaw.startsWith(qRaw) || lCompact.startsWith(qCompact)) rank = 0;
+        else if (eRaw && (eRaw.startsWith(qRaw) || eCompact.startsWith(qCompact))) rank = 1;
+        else if (lRaw.includes(qRaw) || (qCompact && lCompact.includes(qCompact))) rank = 2;
+        else if (eRaw && (eRaw.includes(qRaw) || (qCompact && eCompact.includes(qCompact)))) rank = 3;
+
+        if (rank < 99) scored.push({ item, rank });
+    });
+
+    scored.sort((a, b) => a.rank - b.rank);
+    return scored.slice(0, MAX_LOCATION_SUGGESTIONS).map((s) => s.item);
+}
+
+function setMenuActiveIndex(menuEl, index) {
+    if (!menuEl) return;
+    const opts = Array.from(menuEl.querySelectorAll(".rp-select-option"));
+    opts.forEach((opt, i) => {
+        const isActive = i === index;
+        opt.classList.toggle("is-active", isActive);
+        opt.setAttribute("aria-selected", isActive ? "true" : "false");
+        if (isActive) opt.scrollIntoView({ block: "nearest" });
+    });
+}
+
+function handleDropdownKeydown(e, menuEl, { openMenu } = {}) {
+    if (!menuEl) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const wasHidden = menuEl.hidden;
+        if (wasHidden && typeof openMenu === "function") {
+            openMenu();
+            if (e.key === "ArrowDown") return;
+        }
+        const opts = Array.from(menuEl.querySelectorAll(".rp-select-option"));
+        if (!opts.length) return;
+        const curIdx = opts.findIndex((o) => o.classList.contains("is-active"));
+        const nextIdx =
+            e.key === "ArrowDown"
+                ? curIdx < 0
+                    ? 0
+                    : (curIdx + 1) % opts.length
+                : wasHidden || curIdx <= 0
+                ? opts.length - 1
+                : curIdx - 1;
+        setMenuActiveIndex(menuEl, nextIdx);
+    } else if (e.key === "Enter" && !menuEl.hidden) {
+        const opts = Array.from(menuEl.querySelectorAll(".rp-select-option"));
+        const activeOpt = opts.find((o) => o.classList.contains("is-active"));
+        if (activeOpt) {
+            e.preventDefault();
+            activeOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+            activeOpt.click();
+        }
+    }
+}
+
+function closeLocationMenus() {
+    const bMenu = document.getElementById("rpBuildingMenu");
+    const rMenu = document.getElementById("rpRoomMenu");
+    if (bMenu) bMenu.hidden = true;
+    if (rMenu) rMenu.hidden = true;
+}
+
+function renderBuildingSuggestions({ open = false } = {}) {
+    const input = document.getElementById("rpBuilding");
+    const menu = document.getElementById("rpBuildingMenu");
+    if (!input || !menu) return;
+
+    const matches = filterTopSuggestions(
+        state.locations.buildings || [],
+        input.value,
+        (b) => b.name,
+        (b) => b.code || ""
+    );
+
+    menu.innerHTML = "";
+    if (!open || !matches.length) {
+        menu.hidden = true;
+        return;
+    }
+
+    const currentLower = input.value.trim().toLowerCase();
+    matches.forEach((b, idx) => {
+        const opt = document.createElement("button");
+        opt.type = "button";
+        opt.className = "rp-select-option";
+        opt.setAttribute("role", "option");
+        const isSel = String(b.name || "").trim().toLowerCase() === currentLower;
+        opt.classList.toggle("selected", isSel);
+
+        const label = document.createElement("span");
+        label.textContent = b.code ? `${b.name} (${b.code})` : b.name;
+        const check = document.createElement("i");
+        check.className = "bi bi-check2";
+        check.hidden = !isSel;
+
+        opt.append(label, check);
+        opt.addEventListener("mouseenter", () => setMenuActiveIndex(menu, idx));
+        opt.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            input.value = b.name;
+            menu.hidden = true;
+            setFieldErr("rpBuilding", "rpBuildingErr", "");
+            renderRoomSuggestions({ open: false });
+            syncReportRegisteredAssets();
+            scheduleDuplicateCheck();
+        });
+        menu.appendChild(opt);
+    });
+    menu.hidden = false;
+    setMenuActiveIndex(menu, 0);
+}
+
+function renderRoomSuggestions({ open = false } = {}) {
+    const buildingInput = document.getElementById("rpBuilding");
+    const roomInput = document.getElementById("rpRoom");
+    const menu = document.getElementById("rpRoomMenu");
+    if (!buildingInput || !roomInput || !menu) return;
+
+    const bldg = findMatchingBuilding(buildingInput.value);
+    const rooms = bldg?.rooms || [];
+    const matches = filterTopSuggestions(rooms, roomInput.value, (r) => r.name);
+
+    menu.innerHTML = "";
+    if (!open || !matches.length) {
+        menu.hidden = true;
+        return;
+    }
+
+    const currentLower = roomInput.value.trim().toLowerCase();
+    matches.forEach((room, idx) => {
+        const opt = document.createElement("button");
+        opt.type = "button";
+        opt.className = "rp-select-option";
+        opt.setAttribute("role", "option");
+        const isSel = String(room.name || "").trim().toLowerCase() === currentLower;
+        opt.classList.toggle("selected", isSel);
+
+        const label = document.createElement("span");
+        label.textContent = room.name;
+        const check = document.createElement("i");
+        check.className = "bi bi-check2";
+        check.hidden = !isSel;
+
+        opt.append(label, check);
+        opt.addEventListener("mouseenter", () => setMenuActiveIndex(menu, idx));
+        opt.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            roomInput.value = room.name;
+            menu.hidden = true;
+            setFieldErr("rpRoom", "rpRoomErr", "");
+            syncReportRegisteredAssets();
+            scheduleDuplicateCheck();
+        });
+        menu.appendChild(opt);
+    });
+    menu.hidden = false;
+    setMenuActiveIndex(menu, 0);
+}
+
+function syncReportRegisteredAssets() {
+    const wrap = document.getElementById("rpRegisteredAssetWrap");
+    const selectEl = document.getElementById("rpRegisteredAsset");
+    if (!wrap || !selectEl) return;
+
+    const matchedBldg = findMatchingBuilding(document.getElementById("rpBuilding")?.value || "");
+    const building = (matchedBldg?.name || document.getElementById("rpBuilding")?.value || "").trim().toLowerCase();
+    const room = (document.getElementById("rpRoom")?.value || "").trim().toLowerCase();
+
+    if (!building) {
+        wrap.hidden = true;
+        selectEl.innerHTML = '<option value="">— Select a registered asset in this location (optional) —</option>';
+        return;
+    }
+
+    const matches = (state.locations.assets || []).filter((a) => {
+        const aBldg = String(a.building || "").trim().toLowerCase();
+        if (!aBldg || aBldg !== building) return false;
+        if (!room) return true;
+        const aRoom = String(a.room || "").trim().toLowerCase();
+        return aRoom === room || compactLocationKey(aRoom) === compactLocationKey(room);
+    });
+
+    if (!matches.length) {
+        wrap.hidden = true;
+        selectEl.innerHTML = '<option value="">— Select a registered asset in this location (optional) —</option>';
+        return;
+    }
+
+    const prevVal = selectEl.value;
+    selectEl.innerHTML = '<option value="">— Select a registered asset in this location (optional) —</option>';
+    matches.forEach((a) => {
+        const opt = document.createElement("option");
+        const label = a.room ? `${a.name} (${a.asset_tag}) · ${a.room}` : `${a.name} (${a.asset_tag})`;
+        opt.value = `${a.name} (${a.asset_tag})`;
+        opt.textContent = label;
+        selectEl.appendChild(opt);
+    });
+    if (prevVal && matches.some((a) => `${a.name} (${a.asset_tag})` === prevVal)) {
+        selectEl.value = prevVal;
+    }
+    wrap.hidden = false;
+}
+
+async function loadLocations() {
+    if (!document.getElementById("rpBuilding")) return;
+    try {
+        const data = await ticketService.listLocations(state.session.accessToken);
+        state.locations = {
+            buildings: Array.isArray(data?.buildings) ? data.buildings : [],
+            assets: Array.isArray(data?.assets) ? data.assets : [],
+        };
+        syncReportRegisteredAssets();
+    } catch (err) {
+        showToast(err.message || "Unable to load campus buildings.", "error");
     }
 }
 
@@ -689,22 +949,85 @@ function initReportForm() {
         e.stopPropagation();
         setCategoryMenuOpen(Boolean(categoryMenu?.hidden));
     });
+    categoryBtn?.addEventListener("keydown", (e) => {
+        handleDropdownKeydown(e, categoryMenu, {
+            openMenu: () => setCategoryMenuOpen(true),
+        });
+    });
+
+    const buildingDropdown = document.getElementById("rpBuildingDropdown");
+    const roomDropdown = document.getElementById("rpRoomDropdown");
 
     document.addEventListener("click", (e) => {
         if (categoryDropdown && !categoryDropdown.contains(e.target)) {
             setCategoryMenuOpen(false);
         }
+        if (buildingDropdown && !buildingDropdown.contains(e.target)) {
+            const bMenu = document.getElementById("rpBuildingMenu");
+            if (bMenu) bMenu.hidden = true;
+        }
+        if (roomDropdown && !roomDropdown.contains(e.target)) {
+            const rMenu = document.getElementById("rpRoomMenu");
+            if (rMenu) rMenu.hidden = true;
+        }
     });
 
     document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") setCategoryMenuOpen(false);
+        if (e.key === "Escape") {
+            setCategoryMenuOpen(false);
+            closeLocationMenus();
+        }
     });
 
-    buildingInput?.addEventListener("input", scheduleDuplicateCheck);
-    roomInput?.addEventListener("input", scheduleDuplicateCheck);
+    const registeredAssetSelect = document.getElementById("rpRegisteredAsset");
+
+    buildingInput?.addEventListener("focus", () => {
+        renderBuildingSuggestions({ open: true });
+    });
+    buildingInput?.addEventListener("keydown", (e) => {
+        handleDropdownKeydown(e, document.getElementById("rpBuildingMenu"), {
+            openMenu: () => renderBuildingSuggestions({ open: true }),
+        });
+    });
+    buildingInput?.addEventListener("input", () => {
+        setFieldErr("rpBuilding", "rpBuildingErr", "");
+        renderBuildingSuggestions({ open: true });
+        renderRoomSuggestions({ open: false });
+        syncReportRegisteredAssets();
+        scheduleDuplicateCheck();
+    });
+    buildingInput?.addEventListener("blur", () => {
+        const bMenu = document.getElementById("rpBuildingMenu");
+        if (bMenu) bMenu.hidden = true;
+    });
+
+    roomInput?.addEventListener("focus", () => {
+        renderRoomSuggestions({ open: true });
+    });
+    roomInput?.addEventListener("keydown", (e) => {
+        handleDropdownKeydown(e, document.getElementById("rpRoomMenu"), {
+            openMenu: () => renderRoomSuggestions({ open: true }),
+        });
+    });
+    roomInput?.addEventListener("input", () => {
+        renderRoomSuggestions({ open: true });
+        syncReportRegisteredAssets();
+        scheduleDuplicateCheck();
+    });
+    roomInput?.addEventListener("blur", () => {
+        const rMenu = document.getElementById("rpRoomMenu");
+        if (rMenu) rMenu.hidden = true;
+    });
+    registeredAssetSelect?.addEventListener("change", () => {
+        const chosen = registeredAssetSelect.value.trim();
+        if (chosen) {
+            const assetInput = document.getElementById("rpAsset");
+            if (assetInput) assetInput.value = chosen;
+            setFieldErr("rpAsset", "rpAssetErr", "");
+        }
+    });
 
     [
-        ["rpBuilding", "rpBuildingErr"],
         ["rpRoom", "rpRoomErr"],
         ["rpAsset", "rpAssetErr"],
         ["rpDescription", "rpDescriptionErr"],
@@ -747,6 +1070,8 @@ function initReportForm() {
     document.getElementById("rpCancel")?.addEventListener("click", () => {
         form?.reset();
         selectCategoryOption(null);
+        closeLocationMenus();
+        syncReportRegisteredAssets();
         clearPhotoSelection();
         renderDuplicateBanner([]);
         switchView("viewDashboard");
@@ -755,9 +1080,12 @@ function initReportForm() {
     form?.addEventListener("submit", async (e) => {
         e.preventDefault();
         hideFeedback("rpBanner");
+        closeLocationMenus();
 
         const categoryVal = document.getElementById("rpCategory").value;
-        const building = document.getElementById("rpBuilding").value.trim();
+        const rawBuilding = document.getElementById("rpBuilding").value.trim();
+        const matchedBuilding = findMatchingBuilding(rawBuilding);
+        const building = matchedBuilding ? matchedBuilding.name : rawBuilding;
         const room = document.getElementById("rpRoom").value.trim();
         const asset = document.getElementById("rpAsset").value.trim();
         const description = document.getElementById("rpDescription").value.trim();
@@ -767,9 +1095,14 @@ function initReportForm() {
             setFieldErr("rpCategory", "rpCategoryErr", "Please select a category.");
             valid = false;
         }
-        if (!building || building.length < 3 || building.length > 150) {
-            setFieldErr("rpBuilding", "rpBuildingErr", "Building name must be between 3 and 150 characters.");
+        if (!building) {
+            setFieldErr("rpBuilding", "rpBuildingErr", "Please select a campus building.");
             valid = false;
+        } else if ((state.locations.buildings || []).length > 0 && !matchedBuilding) {
+            setFieldErr("rpBuilding", "rpBuildingErr", "Please choose a valid campus building from the suggestions.");
+            valid = false;
+        } else if (matchedBuilding) {
+            document.getElementById("rpBuilding").value = matchedBuilding.name;
         }
         if (!room || room.length < 3 || room.length > 150) {
             setFieldErr("rpRoom", "rpRoomErr", "Room / location must be between 3 and 150 characters.");
@@ -804,6 +1137,8 @@ function initReportForm() {
             const created = await ticketService.createTicket(state.session.accessToken, formData);
             form.reset();
             selectCategoryOption(null);
+            closeLocationMenus();
+            syncReportRegisteredAssets();
             clearPhotoSelection();
             renderDuplicateBanner([]);
             applyTicketMutationToUi(created, { isNew: true });
@@ -1226,7 +1561,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             return false;
         });
 
-    await Promise.all([verifyProfilePromise, loadDashboardFeed(), loadAlerts(), loadCategories()]);
+    await Promise.all([verifyProfilePromise, loadDashboardFeed(), loadAlerts(), loadCategories(), loadLocations()]);
 
     // Auto-sync across views on tab focus, cross-tab updates & gentle 6s polling
     const syncLive = () => {

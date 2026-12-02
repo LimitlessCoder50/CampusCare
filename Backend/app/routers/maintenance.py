@@ -9,6 +9,7 @@ from app.core.config import Settings, get_settings
 from app.core.dependencies import (
     get_current_maintenance,
     get_maintenance_service,
+    get_notification_service,
     get_routing_service,
     get_supply_service,
     invalidate_actor_cache,
@@ -26,9 +27,14 @@ from app.schemas.maintenance import (
     MaintenanceTargetStatus,
     MaintenanceTicketDetail,
 )
-from app.schemas.supply import PartsRequestCreateRequest, PartsRequestSummary
+from app.schemas.supply import (
+    PartsRequestBatchCreateRequest,
+    PartsRequestCreateRequest,
+    PartsRequestSummary,
+)
 from app.schemas.ticket import TicketStatus
 from app.services.maintenance_service import MaintenanceService
+from app.services.notification_service import NotificationService
 from app.services.routing_service import RoutingService
 from app.services.supply_service import SupplyService
 
@@ -94,8 +100,10 @@ async def claim_ticket(
 async def update_ticket_status(
     ticket_id: str,
     request: Request,
+    background_tasks: BackgroundTasks,
     personnel: Annotated[ActorProfileResponse, Depends(get_current_maintenance)],
     maintenance_service: Annotated[MaintenanceService, Depends(get_maintenance_service)],
+    notification_service: Annotated[NotificationService, Depends(get_notification_service)],
     settings: Annotated[Settings, Depends(get_settings)],
     status: Annotated[MaintenanceTargetStatus, Form(...)],
     remarks: Annotated[str | None, Form()] = None,
@@ -123,7 +131,7 @@ async def update_ticket_status(
         else None
     )
     photo_filename = resolution_photo.filename if resolution_photo else None
-    return await maintenance_service.update_ticket_status(
+    detail = await maintenance_service.update_ticket_status(
         personnel,
         ticket_id,
         new_status=payload.status,
@@ -133,6 +141,9 @@ async def update_ticket_status(
         photo_filename=photo_filename,
         ip_address=_client_ip(request),
     )
+    if payload.status == "resolved":
+        background_tasks.add_task(notification_service.notify_ticket_resolved_sms, ticket_id)
+    return detail
 
 
 @router.patch("/availability", response_model=MaintenanceAvailabilityResponse)
@@ -197,6 +208,28 @@ async def request_parts_or_replacement(
     supply_service: Annotated[SupplyService, Depends(get_supply_service)],
 ) -> PartsRequestSummary:
     return await supply_service.create_parts_request_from_maintenance(
+        personnel,
+        ticket_id,
+        payload,
+        ip_address=_client_ip(request),
+        background_tasks=background_tasks,
+    )
+
+
+@router.post(
+    "/tickets/{ticket_id}/parts-requests/batch",
+    response_model=list[PartsRequestSummary],
+    status_code=201,
+)
+async def request_parts_or_replacement_batch(
+    ticket_id: str,
+    payload: PartsRequestBatchCreateRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    personnel: Annotated[ActorProfileResponse, Depends(get_current_maintenance)],
+    supply_service: Annotated[SupplyService, Depends(get_supply_service)],
+) -> list[PartsRequestSummary]:
+    return await supply_service.create_parts_requests_batch_from_maintenance(
         personnel,
         ticket_id,
         payload,

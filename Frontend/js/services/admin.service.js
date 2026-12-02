@@ -2,7 +2,7 @@
  * CampusCare V1 — Administrator Service Layer (Analytics, Invites, Workforce, Tickets & Logs)
  */
 
-import { apiRequest } from "../core/http.js";
+import { apiRequest } from "../core/http.js?v=20261202c";
 
 function qs(paramsObj) {
     const p = new URLSearchParams();
@@ -181,6 +181,75 @@ export const adminService = {
             method: "PATCH",
             token,
             body: payload,
+        });
+    },
+
+    async listBuildings(token) {
+        return apiRequest("/admin/buildings", { token });
+    },
+
+    async createBuilding(token, { name, code = null }) {
+        return apiRequest("/admin/buildings", {
+            method: "POST",
+            token,
+            body: { name, code: code || null },
+        });
+    },
+
+    async updateBuilding(token, buildingId, payload) {
+        return apiRequest(`/admin/buildings/${buildingId}`, {
+            method: "PATCH",
+            token,
+            body: payload,
+        });
+    },
+
+    async deleteBuilding(token, buildingId) {
+        return apiRequest(`/admin/buildings/${buildingId}`, {
+            method: "DELETE",
+            token,
+        });
+    },
+
+    async createRoom(token, { building_id, name }) {
+        return apiRequest("/admin/rooms", {
+            method: "POST",
+            token,
+            body: { building_id, name },
+        });
+    },
+
+    async createRoomsBulk(token, { building_id, names }) {
+        return apiRequest("/admin/rooms/bulk", {
+            method: "POST",
+            token,
+            body: { building_id, names },
+        });
+    },
+
+    async updateRoom(token, roomId, payload) {
+        return apiRequest(`/admin/rooms/${roomId}`, {
+            method: "PATCH",
+            token,
+            body: payload,
+        });
+    },
+
+    async deleteRoom(token, roomId) {
+        return apiRequest(`/admin/rooms/${roomId}`, {
+            method: "DELETE",
+            token,
+        });
+    },
+
+    async sendTestSms(token, { phone_number, message = null }) {
+        return apiRequest("/admin/sms/test", {
+            method: "POST",
+            token,
+            body: {
+                phone_number,
+                message: message || null,
+            },
         });
     },
 };

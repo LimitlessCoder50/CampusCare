@@ -10,7 +10,7 @@ import {
     isPortalInactive,
     resolveActivePortalRole,
     updatePortalTokens,
-} from "./session.js";
+} from "./session.js?v=20261202c";
 
 export class ApiError extends Error {
     constructor(message, { status = 0, code = "REQUEST_ERROR", details = null } = {}) {

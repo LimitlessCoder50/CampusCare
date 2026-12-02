@@ -341,6 +341,7 @@ def _build_env():
         supabase_url="https://example.supabase.co",
         supabase_anon_key="anon-test",
         supabase_service_role_key="service-test",
+        sms_gateway_enabled=False,
     )
     gw = Phase7FakeSupabaseGateway()
     email = Phase7FakeEmailProvider()
@@ -1316,4 +1317,167 @@ def test_supply_can_decline_maintenance_request_with_optional_note_and_tech_can_
     assert decl2.status_code == 200
     assert decl2.json()["status"] == "supply_rejected"
     assert decl2.json()["supply_remarks"] is None
+
+
+def test_multi_item_batch_request_independent_fulfillment_and_smart_resume():
+    """Maintenance can request multiple items (RJ45 + UTP Cable) in one go; ticket stays On Hold until all are claimed."""
+    client, fake_db, fake_email = _build_env()
+
+    admin_tok = fake_db.seed_admin()
+    supply_tok = _invite_and_activate_office(
+        client, fake_email, admin_tok, "supply_office", "supply.batch@evsu.edu.ph"
+    )
+    budget_tok = _invite_and_activate_office(
+        client, fake_email, admin_tok, "budget_office", "budget.batch@evsu.edu.ph"
+    )
+    _tech_id, tech_tok = fake_db.seed_tech(email="tech.batch@evsu.edu.ph", category_ids=[1])
+    user_tok = fake_db.seed_user(email="user.batch@gmail.com")
+
+    # Seed department budget & in-stock RJ45 spare part
+    assert client.put(
+        "/api/v1/budget/allocations",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"department_id": 2, "fiscal_year": 2026, "allocated_amount": 25000.0},
+    ).status_code == 200
+
+    part_res = client.post(
+        "/api/v1/supply/parts",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "name": "RJ45 Connector",
+            "category_id": 1,
+            "quantity_on_hand": 50,
+            "unit": "pcs",
+            "unit_cost": 15.0,
+        },
+    )
+    assert part_res.status_code == 201
+    rj45_part_id = part_res.json()["id"]
+
+    # Reporter submits ticket -> Maintenance claims
+    t_resp = client.post(
+        "/api/v1/tickets",
+        headers={"Authorization": f"Bearer {user_tok}"},
+        data={
+            "category_id": "1",
+            "building": "IT Building",
+            "room": "room201",
+            "asset": "Network Port #3",
+            "description": "Damaged LAN cable and connector in Room 201.",
+        },
+        files={"photo": ("lan.png", _make_png(), "image/png")},
+    )
+    assert t_resp.status_code == 201
+    ticket_id = t_resp.json()["id"]
+    assert t_resp.json()["room"] == "Room 201"
+
+    assert client.post(
+        f"/api/v1/maintenance/tickets/{ticket_id}/claim",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    ).status_code == 200
+
+    # Maintenance submits 2 items in one batch request
+    email_before = len(fake_email.sent)
+    batch_res = client.post(
+        f"/api/v1/maintenance/tickets/{ticket_id}/parts-requests/batch",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+        json={
+            "items": [
+                {"request_type": "spare_part", "item_name": "rj45 connector", "quantity": 10},
+                {"request_type": "spare_part", "item_name": "utp cable", "quantity": 1},
+            ],
+            "department_id": 2,
+            "justification": "Need RJ45 connectors and UTP cable to re-terminate Room 201 LAN line.",
+        },
+    )
+    assert batch_res.status_code == 201
+    batch_items = batch_res.json()
+    assert len(batch_items) == 2
+    assert {r["item_name"] for r in batch_items} == {"RJ45 Connector", "UTP Cable"}
+    # Only ONE combined email sent to Supply Office
+    assert len(fake_email.sent) == email_before + 1
+
+    rj45_req = next(r for r in batch_items if r["item_name"] == "RJ45 Connector")
+    utp_req = next(r for r in batch_items if r["item_name"] == "UTP Cable")
+
+    # Supply issues RJ45 from stock, and escalates out-of-stock UTP Cable to Budget Office
+    issue_rj45 = client.post(
+        f"/api/v1/supply/requests/{rj45_req['id']}/issue",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"spare_part_id": rj45_part_id, "supply_remarks": "Issued 10 pcs from stockroom."},
+    )
+    assert issue_rj45.status_code == 200
+    assert issue_rj45.json()["status"] == "issued"
+
+    esc_utp = client.post(
+        f"/api/v1/supply/requests/{utp_req['id']}/request-budget",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "department_id": 2,
+            "estimated_cost": 3500.0,
+            "quotation_notes": "1 box Cat6 UTP cable out of stock.",
+            "fiscal_year": 2026,
+        },
+    )
+    assert esc_utp.status_code == 200
+    assert esc_utp.json()["status"] == "awaiting_budget"
+    utp_br_id = esc_utp.json()["budget_request"]["id"]
+
+    # Maintenance confirms claiming RJ45 -> ticket MUST stay on_hold because UTP Cable is still open
+    claim_rj45 = client.post(
+        f"/api/v1/maintenance/parts-requests/{rj45_req['id']}/confirm-claim",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    )
+    assert claim_rj45.status_code == 200
+    assert claim_rj45.json()["status"] == "claimed"
+
+    det_mid = client.get(
+        f"/api/v1/maintenance/tickets/{ticket_id}",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    )
+    assert det_mid.status_code == 200
+    assert det_mid.json()["status"] == "on_hold"
+
+    # Budget approves UTP -> Supply places order -> marks arrived & issues -> Maintenance claims UTP
+    assert client.post(
+        f"/api/v1/budget/requests/{utp_br_id}/approve",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"budget_remarks": "Approved for CCS."},
+    ).status_code == 200
+
+    assert client.post(
+        f"/api/v1/supply/requests/{utp_req['id']}/place-order",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"order_reference": "PO-2026-0099"},
+    ).status_code == 200
+
+    arrive_utp = client.post(
+        f"/api/v1/supply/requests/{utp_req['id']}/mark-arrived",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "brand": "Belden",
+            "supplier": "NetWorks Supply PH",
+            "supplier_contact": "09171234567",
+            "issue_immediately": True,
+            "supply_remarks": "Delivered and ready for pickup.",
+        },
+    )
+    assert arrive_utp.status_code == 200
+    assert arrive_utp.json()["status"] == "issued"
+
+    # Maintenance confirms claiming the final item (UTP Cable) -> ticket now auto-resumes to in_progress!
+    claim_utp = client.post(
+        f"/api/v1/maintenance/parts-requests/{utp_req['id']}/confirm-claim",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    )
+    assert claim_utp.status_code == 200
+    assert claim_utp.json()["status"] == "claimed"
+
+    det_final = client.get(
+        f"/api/v1/maintenance/tickets/{ticket_id}",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+    )
+    assert det_final.status_code == 200
+    assert det_final.json()["status"] == "in_progress"
+
 

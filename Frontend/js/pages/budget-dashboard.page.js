@@ -9,7 +9,7 @@ import {
     isAccessTokenExpiringSoon,
     requirePortalSession,
     updatePortalProfile,
-} from "../core/session.js";
+} from "../core/session.js?v=20261202c";
 import {
     emitLiveSync,
     hideFeedback,
@@ -18,9 +18,9 @@ import {
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js";
-import { authService } from "../services/auth.service.js";
-import { budgetService } from "../services/budget.service.js?v=20261130a";
+} from "../core/ui.js?v=20261202n";
+import { authService } from "../services/auth.service.js?v=20261202c";
+import { budgetService } from "../services/budget.service.js?v=20261202c";
 
 const STATUS_META = {
     pending: { label: "Pending Review", cls: "text-bg-warning" },
@@ -754,14 +754,14 @@ function initHandlers() {
         await authService.logout(state.session.accessToken, "budget_office");
         clearPortalSession("budget_office");
         broadcastPortalLogout("budget_office", "logout");
-        window.location.href = "login.html";
+        window.location.href = "../users/login.html";
     };
     document.getElementById("navLogout")?.addEventListener("click", handleLogout);
     document.getElementById("mobileLogoutBtn")?.addEventListener("click", handleLogout);
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-    const session = requirePortalSession("budget_office", "login.html");
+    const session = requirePortalSession("budget_office", "../users/login.html");
     if (!session) return;
     state.session = session;
 
@@ -787,7 +787,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             }).catch((err) => {
                 if (err?.code === "SESSION_EXPIRED") return;
                 if (err?.status === 401 || err?.status === 403) {
-                    expirePortalSession("budget_office", { broadcast: true, loginPath: "login.html" });
+                    expirePortalSession("budget_office", { broadcast: true, loginPath: "../users/login.html" });
                 }
             })
         );

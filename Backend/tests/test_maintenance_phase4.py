@@ -258,6 +258,7 @@ def _build_env():
         otp_encryption_secret="test-secret",
         email_provider="console",
         sms_provider="mock",
+        sms_gateway_enabled=False,
     )
     gw = Phase4FakeSupabaseGateway()
     email_prov = Phase4FakeEmailProvider()

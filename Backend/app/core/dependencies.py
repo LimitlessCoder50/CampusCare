@@ -34,6 +34,7 @@ from app.services.budget_service import BudgetService
 from app.services.maintenance_service import MaintenanceService
 from app.services.notification_service import NotificationService
 from app.services.routing_service import RoutingService
+from app.services.sms import AndroidSMSGatewayService
 from app.services.supply_service import SupplyService
 from app.services.ticket_service import TicketService
 
@@ -125,6 +126,13 @@ def get_audit_service(log_repo: Annotated[LogRepository, Depends(get_log_repo)])
     return AuditService(log_repo)
 
 
+def get_sms_gateway_service(
+    settings: Annotated[Settings, Depends(get_settings)],
+    log_repo: Annotated[LogRepository, Depends(get_log_repo)],
+) -> AndroidSMSGatewayService:
+    return AndroidSMSGatewayService(settings=settings, log_repo=log_repo)
+
+
 def get_notification_service(
     settings: Annotated[Settings, Depends(get_settings)],
     sms_provider: Annotated[SMSProvider, Depends(get_sms_provider)],
@@ -134,6 +142,8 @@ def get_notification_service(
     maintenance_repo: Annotated[MaintenanceRepository, Depends(get_maintenance_repo)],
     category_repo: Annotated[CategoryRepository, Depends(get_category_repo)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    sms_gateway: Annotated[AndroidSMSGatewayService, Depends(get_sms_gateway_service)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repo)],
 ) -> NotificationService:
     return NotificationService(
         settings=settings,
@@ -144,6 +154,8 @@ def get_notification_service(
         maintenance_repo=maintenance_repo,
         category_repo=category_repo,
         audit_service=audit_service,
+        sms_gateway=sms_gateway,
+        user_repo=user_repo,
     )
 
 

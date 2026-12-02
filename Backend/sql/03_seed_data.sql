@@ -12,6 +12,33 @@ INSERT INTO public.categories (name, description, is_active) VALUES
     ('General Facilities', 'Other campus equipment or facility concerns not listed above', TRUE)
 ON CONFLICT (name) DO NOTHING;
 
+INSERT INTO public.buildings (name, code, is_active) VALUES
+    ('Outdoor / Campus Grounds', 'GROUNDS', TRUE),
+    ('Supply Office Building', 'SUPPLY', TRUE),
+    ('Administration Building', 'ADMIN', TRUE),
+    ('IT Building', 'IT', TRUE),
+    ('Engineering Building', 'ENG', TRUE)
+ON CONFLICT ((lower(trim(name)))) DO NOTHING;
+
+INSERT INTO public.rooms (building_id, name, is_active)
+SELECT b.id, r.room_name, TRUE
+FROM (
+    VALUES
+        ('Outdoor / Campus Grounds', 'Main Gate'),
+        ('Outdoor / Campus Grounds', 'Quadrangle'),
+        ('Outdoor / Campus Grounds', 'Covered Court'),
+        ('Supply Office Building', 'Supply Storeroom'),
+        ('Administration Building', 'Main Lobby'),
+        ('Administration Building', 'Registrar Office'),
+        ('IT Building', 'Room 101'),
+        ('IT Building', 'Room 201'),
+        ('IT Building', 'Computer Lab 1'),
+        ('Engineering Building', 'Engineering Office'),
+        ('Engineering Building', 'Room 101')
+) AS r(building_name, room_name)
+JOIN public.buildings b ON lower(trim(b.name)) = lower(trim(r.building_name))
+ON CONFLICT (building_id, (lower(trim(name)))) DO NOTHING;
+
 -- ============================================================================
 -- Initial Administrator Setup Guide:
 -- 1. Create the Admin user in Supabase Dashboard -> Authentication -> Users

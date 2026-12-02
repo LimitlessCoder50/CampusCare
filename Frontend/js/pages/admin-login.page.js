@@ -3,7 +3,7 @@
  * (Strictly isolated: no public Forgot Password link on Admin login)
  */
 
-import { checkExistingSessionRedirect, initStandardLoginForm } from "./login-shared.js";
+import { checkExistingSessionRedirect, initStandardLoginForm } from "./login-shared.js?v=20261202c";
 
 document.addEventListener("DOMContentLoaded", () => {
     if (checkExistingSessionRedirect("admin", "dashboard.html")) {

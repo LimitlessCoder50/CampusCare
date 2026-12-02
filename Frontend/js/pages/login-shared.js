@@ -2,8 +2,8 @@
  * CampusCare V1 — Shared Portal Login & Forgot-Password Controller
  */
 
-import { ApiError } from "../core/http.js";
-import { getPortalSession, savePortalSession } from "../core/session.js";
+import { ApiError } from "../core/http.js?v=20261202c";
+import { getPortalSession, portalDashboardPath, savePortalSession } from "../core/session.js?v=20261202c";
 import {
     bindPasswordToggles,
     clearFieldErrorsOnInput,
@@ -12,20 +12,37 @@ import {
     setFieldError,
     showFeedback,
     showToast,
-} from "../core/ui.js";
-import { authService } from "../services/auth.service.js";
+} from "../core/ui.js?v=20261202n";
+import { authService } from "../services/auth.service.js?v=20261202c";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function checkExistingSessionRedirect(portalRole, dashboardPath = "dashboard.html") {
-    const existing = getPortalSession(portalRole);
-    if (!existing) return false;
-    if (
-        portalRole === "user" &&
-        (!existing.profile?.profile_completed || !existing.profile?.school_id)
-    ) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("reason") === "expired") {
         return false;
     }
+    if (portalRole === "user") {
+        // Unified login page: redirect if any active non-admin portal session exists
+        const nonAdminRoles = ["user", "maintenance", "supply_office", "budget_office"];
+        const activeSessions = nonAdminRoles
+            .map((r) => ({ role: r, session: getPortalSession(r) }))
+            .filter(({ role, session }) => {
+                if (!session) return false;
+                if (role === "user" && (!session.profile?.profile_completed || !session.profile?.school_id)) {
+                    return false;
+                }
+                return true;
+            })
+            .sort((a, b) => Number(b.session.savedAt || 0) - Number(a.session.savedAt || 0));
+
+        if (!activeSessions.length) return false;
+        window.location.replace(portalDashboardPath(activeSessions[0].role));
+        return true;
+    }
+
+    const existing = getPortalSession(portalRole);
+    if (!existing) return false;
     window.location.replace(dashboardPath);
     return true;
 }
@@ -100,8 +117,9 @@ export function initStandardLoginForm({
                 rememberMe,
             });
 
+            const resolvedRole = res.role || portalRole;
             savePortalSession({
-                role: portalRole,
+                role: resolvedRole,
                 accessToken: res.access_token,
                 refreshToken: res.refresh_token,
                 expiresIn: res.expires_in,
@@ -109,13 +127,14 @@ export function initStandardLoginForm({
                 rememberMe,
             });
 
-            if (portalRole === "user" && res.requires_school_id && typeof onSchoolIdRequired === "function") {
+            if (resolvedRole === "user" && res.requires_school_id && typeof onSchoolIdRequired === "function") {
                 setButtonLoading(submitBtn, false, "Sign In");
                 onSchoolIdRequired(res);
                 return;
             }
 
-            window.location.href = dashboardPath;
+            window.location.href =
+                resolvedRole === portalRole ? dashboardPath : portalDashboardPath(resolvedRole);
         } catch (err) {
             setButtonLoading(submitBtn, false, "Sign In");
             if (err instanceof ApiError && err.code === "NETWORK_ERROR") {

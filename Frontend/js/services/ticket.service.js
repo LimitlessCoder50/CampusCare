@@ -2,11 +2,15 @@
  * CampusCare V1 — Ticketing & Category Service Layer
  */
 
-import { apiRequest } from "../core/http.js";
+import { apiRequest } from "../core/http.js?v=20261202c";
 
 export const ticketService = {
     async listCategories(token) {
         return apiRequest("/categories", { token });
+    },
+
+    async listLocations(token) {
+        return apiRequest("/locations", { token });
     },
 
     async getDashboardFeed(token, limit = 5) {

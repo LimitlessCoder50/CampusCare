@@ -3,7 +3,7 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas.common import clean_optional_text, clean_required_text
+from app.schemas.common import clean_optional_text, clean_required_text, normalize_title_text
 from app.schemas.supply import WarrantyStatus
 
 BudgetRequestStatus = Literal["pending", "approved", "rejected"]
@@ -22,7 +22,7 @@ class DepartmentBudgetUpsertRequest(BaseModel):
     def _clean_dept_name(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return clean_required_text(value, min_length=2, label="Department name")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Department name"))
 
     @model_validator(mode="after")
     def _require_department(self) -> "DepartmentBudgetUpsertRequest":
@@ -52,7 +52,7 @@ class BudgetApproveRequest(BaseModel):
     @field_validator("budget_remarks")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return clean_optional_text(value, multiline=True)
 
 
 class BudgetRejectRequest(BaseModel):
@@ -63,7 +63,7 @@ class BudgetRejectRequest(BaseModel):
     @field_validator("budget_remarks")
     @classmethod
     def _clean_reason(cls, value: str) -> str:
-        return clean_required_text(value, min_length=5, label="Rejection reason")
+        return clean_required_text(value, min_length=5, label="Rejection reason", multiline=True)
 
 
 class BudgetRequestResponse(BaseModel):

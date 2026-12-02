@@ -249,7 +249,7 @@ async def google_sync(
     _set_refresh_cookie(
         response,
         settings,
-        role="user",
+        role=session.role,
         refresh_token=session.refresh_token,
         remember_me=False,
     )

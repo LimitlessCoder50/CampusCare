@@ -184,6 +184,9 @@ class SupplyRepository:
     async def create_parts_request(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._db.insert("parts_requests", payload)
 
+    async def create_parts_requests_bulk(self, payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return await self._db.insert_many("parts_requests", payloads)
+
     async def get_parts_request_by_id(self, request_id: str) -> dict[str, Any] | None:
         return await self._db.select_one(
             "parts_requests",

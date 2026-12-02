@@ -119,7 +119,9 @@ export function showErrorModal(message, title = "Error") {
     bootstrap.Modal.getOrCreateInstance(modalEl).show();
 }
 
-export function showToast(message, type = "info", duration = 5500) {
+const MAX_VISIBLE_TOASTS = 2;
+
+export function showToast(message, type = "info", duration = 5500, title = null) {
     let container = document.getElementById("cc-toast-container");
     if (!container) {
         container = document.createElement("div");
@@ -129,6 +131,7 @@ export function showToast(message, type = "info", duration = 5500) {
 
     const meta = {
         error: { icon: "bi-wifi-off", title: "Connection Error" },
+        warning: { icon: "bi-exclamation-triangle-fill", title: "Warning" },
         success: { icon: "bi-check-circle-fill", title: "Success" },
         info: { icon: "bi-info-circle-fill", title: "Notice" },
     }[type] || { icon: "bi-info-circle-fill", title: "Notice" };
@@ -143,12 +146,34 @@ export function showToast(message, type = "info", duration = 5500) {
         </div>
         <button type="button" class="cc-toast-close" aria-label="Dismiss">&times;</button>
     `;
-    toast.querySelector(".cc-toast-title").textContent = meta.title;
+    toast.querySelector(".cc-toast-title").textContent = title || meta.title;
     toast.querySelector(".cc-toast-message").textContent = message;
 
-    const dismiss = () => toast.remove();
+    let timerId = null;
+    let dismissed = false;
+    const dismiss = () => {
+        if (dismissed) return;
+        dismissed = true;
+        if (timerId !== null) {
+            clearTimeout(timerId);
+            timerId = null;
+        }
+        toast.classList.add("cc-toast-out");
+        const removeNow = () => toast.remove();
+        toast.addEventListener("animationend", removeNow, { once: true });
+        setTimeout(removeNow, 280);
+    };
+    toast._dismiss = dismiss;
     toast.querySelector(".cc-toast-close").addEventListener("click", dismiss);
-    if (duration > 0) setTimeout(dismiss, duration);
+    if (duration > 0) timerId = setTimeout(dismiss, duration);
+
+    // Enforce max 2 active notifications: smoothly dismiss oldest excess toast(s)
+    const activeToasts = Array.from(container.querySelectorAll(".cc-toast:not(.cc-toast-out)"));
+    while (activeToasts.length >= MAX_VISIBLE_TOASTS) {
+        const oldest = activeToasts.shift();
+        if (typeof oldest._dismiss === "function") oldest._dismiss();
+        else oldest.remove();
+    }
 
     container.appendChild(toast);
 }

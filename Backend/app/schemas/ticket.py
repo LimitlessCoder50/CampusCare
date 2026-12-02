@@ -3,7 +3,12 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.common import clean_optional_text, clean_required_text
+from app.schemas.common import (
+    clean_optional_text,
+    clean_required_text,
+    normalize_room_name,
+    normalize_title_text,
+)
 
 TicketStatus = Literal[
     "pending",
@@ -28,15 +33,23 @@ class TicketCreateRequest(BaseModel):
     asset: str = Field(min_length=3, max_length=150)
     description: str = Field(min_length=3, max_length=1000)
 
-    @field_validator("building", "room", "asset")
+    @field_validator("building", "asset")
     @classmethod
     def _clean_location_field(cls, value: str) -> str:
-        return clean_required_text(value, min_length=3, label="Location/Asset")
+        return normalize_title_text(clean_required_text(value, min_length=3, label="Location/Asset"))
+
+    @field_validator("room")
+    @classmethod
+    def _clean_room_field(cls, value: str) -> str:
+        cleaned = normalize_room_name(clean_required_text(value, min_length=3, label="Room"))
+        if len(cleaned) > 150:
+            raise ValueError("Room must be 150 characters or fewer.")
+        return cleaned
 
     @field_validator("description")
     @classmethod
     def _clean_description(cls, value: str) -> str:
-        return clean_required_text(value, min_length=3, label="Description")
+        return clean_required_text(value, min_length=3, label="Description", multiline=True)
 
 
 class TicketUpdateItem(BaseModel):
@@ -115,7 +128,7 @@ class TicketFeedbackRequest(BaseModel):
     @field_validator("remarks")
     @classmethod
     def _strip_remarks(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return clean_optional_text(value, multiline=True)
 
 
 class TicketReopenRequest(BaseModel):
@@ -126,7 +139,7 @@ class TicketReopenRequest(BaseModel):
     @field_validator("reason")
     @classmethod
     def _strip_reason(cls, value: str) -> str:
-        return clean_required_text(value, min_length=5, label="Reopen reason")
+        return clean_required_text(value, min_length=5, label="Reopen reason", multiline=True)
 
 
 class TicketCancelRequest(BaseModel):
@@ -137,7 +150,7 @@ class TicketCancelRequest(BaseModel):
     @field_validator("reason")
     @classmethod
     def _strip_cancel_reason(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return clean_optional_text(value, multiline=True)
 
 
 class UserAlertItem(BaseModel):

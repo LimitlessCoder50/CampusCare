@@ -51,6 +51,8 @@ class FakeSupabaseGateway:
         self.tables: dict[str, list[dict]] = {
             "users": [],
             "maintenance_personnel": [],
+            "supply_office_personnel": [],
+            "budget_office_personnel": [],
             "admins": [],
             "registration_otps": [],
             "categories": [
@@ -60,6 +62,7 @@ class FakeSupabaseGateway:
             ],
             "maintenance_specialties": [],
             "maintenance_invitations": [],
+            "office_invitations": [],
             "password_reset_tokens": [],
             "audit_logs": [],
         }
@@ -640,14 +643,14 @@ def test_forgot_password_rules_and_profile_reset_all_roles(env):
     )
     assert client.get(f"/api/v1/auth/reset-password/verify?token={expired_raw}").status_code == 422
 
-    # Confirm user & maintenance tokens route to their own portals
+    # Confirm user & maintenance tokens route to unified login (/users/login.html)
     assert (
         client.get(f"/api/v1/auth/reset-password/verify?token={user_reset_tok}").json()["redirect_login_path"]
         == "/users/login.html"
     )
     assert (
         client.get(f"/api/v1/auth/reset-password/verify?token={maint_reset_tok}").json()["redirect_login_path"]
-        == "/maintenance/login.html"
+        == "/users/login.html"
     )
 
 
@@ -767,6 +770,239 @@ def test_http_only_refresh_cookie_rotation_and_logout(env):
     assert out_res.status_code == 200
     expired_ref = client.post("/api/v1/auth/refresh?portal_role=user")
     assert expired_ref.status_code == 401
+
+
+def test_unified_login_and_preprovisioned_google_oauth_for_invited_staff(env):
+    client, fake_db, _, _, _ = env
+
+    admin_uid, _ = fake_db.seed_auth_user("admin@gmail.com", "AdminPass123!")
+    fake_db.tables["admins"].append(
+        {
+            "id": admin_uid,
+            "first_name": "Pol",
+            "middle_name": None,
+            "last_name": "Miro",
+            "email": "admin@gmail.com",
+            "is_active": True,
+        }
+    )
+
+    # 1. Pending unactivated maintenance invite is BLOCKED on Google OAuth (never spawns duplicate user)
+    pending_maint_tok_raw = "pending-maint-invite-123456"
+    fake_db.tables["maintenance_invitations"].append(
+        {
+            "id": str(uuid.uuid4()),
+            "email": "pending.tech@gmail.com",
+            "token_hash": hash_token(pending_maint_tok_raw),
+            "invited_by": admin_uid,
+            "category_ids": [1],
+            "department": "GSO",
+            "status": "pending",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(),
+        }
+    )
+    _, pending_google_tok = fake_db.seed_auth_user(
+        "pending.tech@gmail.com",
+        metadata={"given_name": "Pending", "family_name": "Tech"},
+    )
+    pending_res = client.post(
+        "/api/v1/auth/google/sync",
+        json={"access_token": pending_google_tok},
+    )
+    assert pending_res.status_code == 403
+    assert pending_res.json()["error"]["code"] == "INVITE_PENDING"
+    assert len(fake_db.tables["users"]) == 0
+
+    # 2. Pending unactivated office invite is ALSO blocked on Google OAuth
+    fake_db.tables["office_invitations"].append(
+        {
+            "id": str(uuid.uuid4()),
+            "email": "pending.supply@gmail.com",
+            "role": "supply_office",
+            "token_hash": hash_token("pending-supply-invite-123456"),
+            "invited_by": admin_uid,
+            "status": "pending",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(),
+        }
+    )
+    _, pending_sup_tok = fake_db.seed_auth_user("pending.supply@gmail.com")
+    pending_sup_res = client.post(
+        "/api/v1/auth/google/sync",
+        json={"access_token": pending_sup_tok},
+    )
+    assert pending_sup_res.status_code == 403
+    assert pending_sup_res.json()["error"]["code"] == "INVITE_PENDING"
+    assert len(fake_db.tables["users"]) == 0
+
+    # 3. Invite & activate Maintenance, Supply Office, and Budget Office staff
+    maint_raw = "activate-maint-1234567890"
+    fake_db.tables["maintenance_invitations"].append(
+        {
+            "id": str(uuid.uuid4()),
+            "email": "staff.maint@gmail.com",
+            "token_hash": hash_token(maint_raw),
+            "invited_by": admin_uid,
+            "category_ids": [1],
+            "department": "Facilities",
+            "status": "pending",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(),
+        }
+    )
+    maint_act = client.post(
+        "/api/v1/auth/maintenance/invitation/activate",
+        json={
+            "token": maint_raw,
+            "first_name": "Hans",
+            "middle_name": None,
+            "last_name": "Gabor",
+            "phone_number": None,
+            "password": "StaffPassword123!",
+        },
+    )
+    assert maint_act.status_code == 200
+    maint_id = maint_act.json()["id"]
+
+    supply_raw = "activate-supply-1234567890"
+    fake_db.tables["office_invitations"].append(
+        {
+            "id": str(uuid.uuid4()),
+            "email": "staff.supply@gmail.com",
+            "role": "supply_office",
+            "token_hash": hash_token(supply_raw),
+            "invited_by": admin_uid,
+            "status": "pending",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(),
+        }
+    )
+    supply_act = client.post(
+        "/api/v1/auth/office/invitation/activate",
+        json={
+            "token": supply_raw,
+            "first_name": "Yuki",
+            "middle_name": None,
+            "last_name": "Nakano",
+            "phone_number": None,
+            "password": "StaffPassword123!",
+        },
+    )
+    assert supply_act.status_code == 200
+    supply_id = supply_act.json()["id"]
+
+    budget_raw = "activate-budget-1234567890"
+    fake_db.tables["office_invitations"].append(
+        {
+            "id": str(uuid.uuid4()),
+            "email": "staff.budget@gmail.com",
+            "role": "budget_office",
+            "token_hash": hash_token(budget_raw),
+            "invited_by": admin_uid,
+            "status": "pending",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(),
+        }
+    )
+    budget_act = client.post(
+        "/api/v1/auth/office/invitation/activate",
+        json={
+            "token": budget_raw,
+            "first_name": "Elena",
+            "middle_name": None,
+            "last_name": "Ramos",
+            "phone_number": None,
+            "password": "StaffPassword123!",
+        },
+    )
+    assert budget_act.status_code == 200
+    budget_id = budget_act.json()["id"]
+
+    # 4. Each activated staff member signs in via unified Email/Password (case-insensitive, Remember Me = 7d)
+    #    AND via Continue with Google (same linked auth.users account + avatar_url), landing in exact same account & role!
+    for email_mixed, expected_role, expected_id in [
+        ("Staff.Maint@GMAIL.com", "maintenance", maint_id),
+        ("Staff.Supply@GMAIL.com", "supply_office", supply_id),
+        ("Staff.Budget@GMAIL.com", "budget_office", budget_id),
+    ]:
+        pw_login = client.post(
+            "/api/v1/auth/login",
+            json={
+                "email": email_mixed,
+                "password": "StaffPassword123!",
+                "portal_role": "user",
+                "remember_me": True,
+            },
+        )
+        assert pw_login.status_code == 200
+        pw_body = pw_login.json()
+        assert pw_body["role"] == expected_role
+        assert pw_body["profile"]["id"] == expected_id
+        assert pw_body["requires_school_id"] is False
+        cookie_hdr = "; ".join(pw_login.headers.get_list("set-cookie"))
+        assert f"cc_refresh_{expected_role}=" in cookie_hdr
+        assert "HttpOnly" in cookie_hdr
+        assert "Max-Age=604800" in cookie_hdr  # 7 days for Remember Me
+
+        # Simulate Supabase automatic Google OAuth identity linking on the same auth.users record
+        fake_db.auth_users[expected_id]["user_metadata"]["avatar_url"] = f"https://lh3.googleusercontent.com/{expected_role}.png"
+        google_access = f"google-tok-{expected_id}"
+        google_refresh = f"ref-google-{expected_id}"
+        fake_db.tokens[google_access] = expected_id
+        fake_db.tokens[google_refresh] = expected_id
+
+        g_res = client.post(
+            "/api/v1/auth/google/sync",
+            json={"access_token": google_access, "refresh_token": google_refresh},
+        )
+        assert g_res.status_code == 200
+        g_body = g_res.json()
+        assert g_body["role"] == expected_role
+        assert g_body["profile"]["id"] == expected_id
+        assert g_body["profile"]["avatar_url"] == f"https://lh3.googleusercontent.com/{expected_role}.png"
+        assert g_body["requires_school_id"] is False
+        g_cookie = "; ".join(g_res.headers.get_list("set-cookie"))
+        assert f"cc_refresh_{expected_role}=" in g_cookie
+        assert "HttpOnly" in g_cookie
+
+    # Zero duplicate rows created in public.users for any of the staff members
+    assert len(fake_db.tables["users"]) == 0
+
+    # 5. Deactivated staff member is blocked on BOTH Email/Password and Google OAuth
+    for row in fake_db.tables["maintenance_personnel"]:
+        if row["id"] == maint_id:
+            row["is_active"] = False
+
+    dis_pw = client.post(
+        "/api/v1/auth/login",
+        json={"email": "staff.maint@gmail.com", "password": "StaffPassword123!", "portal_role": "user"},
+    )
+    assert dis_pw.status_code == 403
+    assert dis_pw.json()["error"]["code"] == "ACCOUNT_DISABLED"
+
+    dis_g = client.post(
+        "/api/v1/auth/google/sync",
+        json={"access_token": f"google-tok-{maint_id}"},
+    )
+    assert dis_g.status_code == 403
+    assert dis_g.json()["error"]["code"] == "ACCOUNT_DISABLED"
+
+    # 6. Admin remains strictly blocked on unified login (both portal_role="user" and None) & Google OAuth
+    for pr in ("user", None):
+        adm_blocked = client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@gmail.com", "password": "AdminPass123!", "portal_role": pr},
+        )
+        assert adm_blocked.status_code == 401
+        assert adm_blocked.json()["detail"] == "Incorrect email or password."
+
+    # 7. Unknown Google OAuth email is strictly treated as a reporter (never elevated to staff)
+    _, unknown_tok = fake_db.seed_auth_user(
+        "random.student@gmail.com",
+        metadata={"given_name": "Random", "family_name": "Student"},
+    )
+    rep_res = client.post("/api/v1/auth/google/sync", json={"access_token": unknown_tok})
+    assert rep_res.status_code == 200
+    assert rep_res.json()["role"] == "user"
+    assert rep_res.json()["requires_school_id"] is True
+    assert len(fake_db.tables["users"]) == 1
+
 
 
 

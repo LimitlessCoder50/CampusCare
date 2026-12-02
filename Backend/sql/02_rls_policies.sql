@@ -11,6 +11,8 @@ ALTER TABLE public.budget_office_personnel ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.admins                  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.registration_otps       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.categories              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.buildings               ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rooms                   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.maintenance_specialties ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.maintenance_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.office_invitations      ENABLE ROW LEVEL SECURITY;
@@ -18,6 +20,7 @@ ALTER TABLE public.password_reset_tokens   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tickets                 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ticket_updates          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notification_logs       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sms_logs                ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.departments             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.department_budgets      ENABLE ROW LEVEL SECURITY;
@@ -54,6 +57,14 @@ CREATE POLICY categories_select_authenticated ON public.categories
     USING (is_active = TRUE);
 
 CREATE POLICY departments_select_authenticated ON public.departments
+    FOR SELECT TO authenticated
+    USING (is_active = TRUE);
+
+CREATE POLICY buildings_select_authenticated ON public.buildings
+    FOR SELECT TO authenticated
+    USING (is_active = TRUE);
+
+CREATE POLICY rooms_select_authenticated ON public.rooms
     FOR SELECT TO authenticated
     USING (is_active = TRUE);
 

@@ -317,8 +317,13 @@
     cursor: pointer;
 }
 
-.rp-select-option:hover {
-    background: #F8FAFC;
+.rp-select-option:hover,
+.rp-select-option.is-active {
+    background: #F1F5F9;
+}
+
+.rp-select-option.selected.is-active {
+    background: #F5E1E4;
 }
 
 .rp-select-option.selected {

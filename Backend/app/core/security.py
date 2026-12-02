@@ -9,7 +9,7 @@ from fastapi import Header
 
 from app.core.exceptions import AuthenticationError, ValidationError
 
-_PH_PHONE_RE = re.compile(r"^(?:\+639|639|09)\d{9}$")
+_PH_PHONE_RE = re.compile(r"^(?:\+639|639|09|9)\d{9}$")
 
 
 def generate_otp(length: int = 6) -> str:
@@ -73,6 +73,8 @@ def normalize_ph_phone(phone: str | None) -> str | None:
         )
     if cleaned.startswith("09"):
         return "+63" + cleaned[1:]
+    if cleaned.startswith("9") and len(cleaned) == 10:
+        return "+63" + cleaned
     if cleaned.startswith("639"):
         return "+" + cleaned
     return cleaned

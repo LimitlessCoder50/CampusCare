@@ -11,8 +11,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/tokens.css?v=20261125a">
-    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261201i">
-    <link rel="stylesheet" href="../css/auth.css?v=20261125a">
+    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261202d">
+    <link rel="stylesheet" href="../css/auth.css?v=20261203a">
 </head>
 
 <body class="dashboard-body theme-supply">
@@ -82,7 +82,7 @@
                         </a>
                     </li>
                     <li>
-                        <a href="login.html" class="sidebar-nav-link" id="navLogout">
+                        <a href="../users/login.html" class="sidebar-nav-link" id="navLogout">
                             <span class="sidebar-icon-wrap"><i class="bi bi-box-arrow-left"></i></span>
                             <span class="sidebar-label">Log out</span>
                         </a>
@@ -335,11 +335,11 @@
                             <div class="card border-0 shadow-sm" style="border-radius: var(--card-radius);">
                                 <div class="card-body p-4">
                                     <div class="d-flex align-items-center gap-3 mb-4">
-                                        <div class="profile-avatar-lg user-initials" style="background: var(--cc-supply);">S</div>
+                                        <div class="profile-avatar-lg user-initials" style="background: var(--dash-maroon);">S</div>
                                         <div>
                                             <h5 class="fw-bold mb-0 user-display-name">—</h5>
                                             <div class="text-muted small user-email-text">—</div>
-                                            <span class="badge text-bg-primary mt-1">Supply Office</span>
+                                            <span class="badge rounded-pill mt-1" style="background: var(--cc-maroon-soft); color: var(--cc-maroon-dark);">Supply Office</span>
                                         </div>
                                     </div>
                                     <div id="profileFeedback" class="feedback-box"></div>
@@ -595,7 +595,7 @@
                                     <input type="text" class="form-control form-control-sm" id="arriveBrandInput" maxlength="100" placeholder="e.g., Carrier, Dell, Panasonic">
                                 </div>
                                 <div class="col-6">
-                                    <label class="form-label small fw-semibold" for="arriveWarrantyInput">Warranty Expires *</label>
+                                    <label class="form-label small fw-semibold" for="arriveWarrantyInput">Warranty Expires (Optional)</label>
                                     <input type="date" class="form-control form-control-sm" id="arriveWarrantyInput">
                                 </div>
                             </div>
@@ -811,6 +811,21 @@
                         </div>
                         <div class="row g-2">
                             <div class="col-6">
+                                <label class="form-label small fw-semibold" for="assetBuildingSelect">Building</label>
+                                <select class="form-select form-select-sm" id="assetBuildingSelect">
+                                    <option value="">— Unassigned (Supply Storeroom) —</option>
+                                </select>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small fw-semibold" for="assetRoomInput">Room / Area</label>
+                                <input type="text" class="form-control form-control-sm" id="assetRoomInput"
+                                    list="assetRoomSuggestions" maxlength="120"
+                                    placeholder="e.g., Supply Storeroom, Room 201" autocomplete="off">
+                                <datalist id="assetRoomSuggestions"></datalist>
+                            </div>
+                        </div>
+                        <div class="row g-2">
+                            <div class="col-6">
                                 <label class="form-label small fw-semibold">Brand</label>
                                 <input type="text" class="form-control form-control-sm" id="assetBrandInput" maxlength="100">
                             </div>
@@ -951,7 +966,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script type="module" src="../js/pages/supply-dashboard.page.js?v=20261201j"></script>
+    <script type="module" src="../js/pages/supply-dashboard.page.js?v=20261203a"></script>
 </body>
 
 </html>

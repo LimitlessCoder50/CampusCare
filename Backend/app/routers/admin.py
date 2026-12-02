@@ -5,8 +5,10 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 
 from app.core.dependencies import (
     get_admin_service,
+    get_audit_service,
     get_current_admin,
     get_routing_service,
+    get_sms_gateway_service,
     invalidate_actor_cache,
 )
 from app.schemas.admin import (
@@ -17,10 +19,14 @@ from app.schemas.admin import (
     AdminMaintenanceUpdateRequest,
     AdminOfficePersonnelItem,
     AdminOfficePersonnelUpdateRequest,
+    AdminSMSTestRequest,
+    AdminSMSTestResponse,
     AdminTicketDetail,
     AdminTicketSummary,
     AdminToggleActiveRequest,
     AdminUserItem,
+    BuildingCreateRequest,
+    BuildingUpdateRequest,
     DepartmentCreateRequest,
     DepartmentResponse,
     DepartmentUpdateRequest,
@@ -28,12 +34,19 @@ from app.schemas.admin import (
     MaintenanceInviteCreateRequest,
     OfficeInvitationResponse,
     OfficeInviteCreateRequest,
+    RoomBulkCreateRequest,
+    RoomBulkCreateResponse,
+    RoomCreateRequest,
+    RoomUpdateRequest,
 )
 from app.schemas.auth import ActorProfileResponse, OfficeRole
-from app.schemas.category import CategoryResponse
+from app.schemas.category import BuildingItem, CategoryResponse, RoomItem
+from app.schemas.common import MessageResponse
 from app.schemas.ticket import TicketStatus
 from app.services.admin_service import AdminService
+from app.services.audit_service import AuditService
 from app.services.routing_service import RoutingService
+from app.services.sms import AndroidSMSGatewayService
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -332,4 +345,129 @@ async def update_department(
     admin_service: Annotated[AdminService, Depends(get_admin_service)],
 ) -> DepartmentResponse:
     return await admin_service.update_department(admin, department_id, payload, ip_address=_client_ip(request))
+
+
+# ── Campus Buildings & Rooms (Admin-Only CRUD) ──────────────────────────────
+
+
+@router.get("/buildings", response_model=list[BuildingItem])
+async def list_buildings(
+    _admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> list[BuildingItem]:
+    return await admin_service.list_buildings()
+
+
+@router.post("/buildings", response_model=BuildingItem, status_code=201)
+async def create_building(
+    payload: BuildingCreateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> BuildingItem:
+    return await admin_service.create_building(admin, payload, ip_address=_client_ip(request))
+
+
+@router.patch("/buildings/{building_id}", response_model=BuildingItem)
+async def update_building(
+    building_id: int,
+    payload: BuildingUpdateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> BuildingItem:
+    return await admin_service.update_building(admin, building_id, payload, ip_address=_client_ip(request))
+
+
+@router.delete("/buildings/{building_id}", response_model=MessageResponse)
+async def delete_building(
+    building_id: int,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> MessageResponse:
+    res = await admin_service.delete_building(admin, building_id, ip_address=_client_ip(request))
+    return MessageResponse(**res)
+
+
+@router.post("/rooms", response_model=RoomItem, status_code=201)
+async def create_room(
+    payload: RoomCreateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> RoomItem:
+    return await admin_service.create_room(admin, payload, ip_address=_client_ip(request))
+
+
+@router.post("/rooms/bulk", response_model=RoomBulkCreateResponse, status_code=201)
+async def bulk_create_rooms(
+    payload: RoomBulkCreateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> RoomBulkCreateResponse:
+    return await admin_service.bulk_create_rooms(admin, payload, ip_address=_client_ip(request))
+
+
+@router.patch("/rooms/{room_id}", response_model=RoomItem)
+async def update_room(
+    room_id: int,
+    payload: RoomUpdateRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> RoomItem:
+    return await admin_service.update_room(admin, room_id, payload, ip_address=_client_ip(request))
+
+
+@router.delete("/rooms/{room_id}", response_model=MessageResponse)
+async def delete_room(
+    room_id: int,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> MessageResponse:
+    res = await admin_service.delete_room(admin, room_id, ip_address=_client_ip(request))
+    return MessageResponse(**res)
+
+
+@router.post("/sms/test", response_model=AdminSMSTestResponse)
+async def send_admin_test_sms(
+    payload: AdminSMSTestRequest,
+    request: Request,
+    admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
+    sms_gateway: Annotated[AndroidSMSGatewayService, Depends(get_sms_gateway_service)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+) -> AdminSMSTestResponse:
+    outcome = await sms_gateway.send_test_sms(
+        phone_number=payload.phone_number,
+        message=payload.message,
+        admin_id=admin.id,
+    )
+    await audit_service.record(
+        actor_id=admin.id,
+        actor_role="admin",
+        action="ADMIN_SMS_TEST",
+        entity_type="notification",
+        entity_id=outcome.gateway_message_id or outcome.idempotency_key,
+        metadata={
+            "recipient_masked": outcome.recipient_masked,
+            "status": outcome.status,
+            "attempt_count": outcome.attempt_count,
+        },
+        ip_address=_client_ip(request),
+    )
+    if outcome.success:
+        detail = f"Test SMS sent to {outcome.recipient_masked}."
+    else:
+        detail = outcome.error or f"SMS dispatch ended with status '{outcome.status}'."
+    return AdminSMSTestResponse(
+        success=outcome.success,
+        status=outcome.status,
+        recipient_masked=outcome.recipient_masked,
+        attempt_count=outcome.attempt_count,
+        gateway_message_id=outcome.gateway_message_id,
+        detail=detail,
+    )
 

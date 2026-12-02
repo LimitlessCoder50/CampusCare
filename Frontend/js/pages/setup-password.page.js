@@ -11,7 +11,7 @@ import {
     setButtonLoading,
     setFieldError,
     showFeedback,
-} from "../core/ui.js";
+} from "../core/ui.js?v=20261202n";
 import { authService } from "../services/auth.service.js";
 
 const PH_PHONE_RE = /^(?:\+639|639|09)\d{9}$/;
@@ -142,7 +142,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 "success"
             );
             setTimeout(() => {
-                window.location.href = "login.html";
+                window.location.href = "../users/login.html";
             }, 1800);
         } catch (err) {
             setButtonLoading(submitBtn, false, "Activate Account");

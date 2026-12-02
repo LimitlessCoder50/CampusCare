@@ -168,6 +168,31 @@ CREATE TABLE IF NOT EXISTS public.categories (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS public.buildings (
+    id         INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name       TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    code       TEXT,
+    is_active  BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_buildings_name_unique
+    ON public.buildings (lower(trim(name)));
+
+CREATE TABLE IF NOT EXISTS public.rooms (
+    id          INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    building_id INT NOT NULL REFERENCES public.buildings(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rooms_building_name_unique
+    ON public.rooms (building_id, lower(trim(name)));
+
+CREATE INDEX IF NOT EXISTS idx_rooms_building_active
+    ON public.rooms (building_id, is_active);
+
 CREATE TABLE IF NOT EXISTS public.maintenance_specialties (
     id           INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     personnel_id UUID NOT NULL REFERENCES public.maintenance_personnel(id) ON DELETE CASCADE,
@@ -476,4 +501,26 @@ CREATE TABLE IF NOT EXISTS public.inventory_transactions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_inventory_tx_part ON public.inventory_transactions (spare_part_id, created_at DESC);
+
+-- ── 6. Android SMS Gateway Idempotency & Retry Logs ─────────────────────────
+
+CREATE TABLE IF NOT EXISTS public.sms_logs (
+    id                 BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    idempotency_key    TEXT NOT NULL UNIQUE,
+    ticket_id          UUID REFERENCES public.tickets(id) ON DELETE SET NULL,
+    event_type         TEXT NOT NULL CHECK (length(trim(event_type)) > 0),
+    recipient_masked   TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'pending'
+                       CHECK (status IN ('pending', 'sent', 'failed_permanent', 'skipped')),
+    attempt_count      INT NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+    gateway_message_id TEXT,
+    last_error         TEXT,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sms_logs_ticket_created
+    ON public.sms_logs (ticket_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_sms_logs_status_created
+    ON public.sms_logs (status, created_at DESC);
 

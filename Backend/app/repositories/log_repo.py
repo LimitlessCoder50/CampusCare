@@ -115,3 +115,45 @@ class LogRepository:
             order="sent_at.desc",
             limit=limit,
         )
+
+    # ── Android SMS Gateway Idempotency & Retry Logs (public.sms_logs) ──────
+
+    async def get_sms_log_by_idempotency_key(self, idempotency_key: str) -> dict[str, Any] | None:
+        return await self._db.select_one(
+            "sms_logs",
+            filters={"idempotency_key": f"eq.{idempotency_key}"},
+        )
+
+    async def insert_sms_log(
+        self,
+        *,
+        idempotency_key: str,
+        ticket_id: str | None,
+        event_type: str,
+        recipient_masked: str,
+        status: str = "pending",
+        attempt_count: int = 0,
+        gateway_message_id: str | None = None,
+        last_error: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._db.insert(
+            "sms_logs",
+            {
+                "idempotency_key": idempotency_key,
+                "ticket_id": ticket_id,
+                "event_type": event_type,
+                "recipient_masked": recipient_masked,
+                "status": status,
+                "attempt_count": int(attempt_count),
+                "gateway_message_id": gateway_message_id,
+                "last_error": last_error,
+            },
+        )
+
+    async def update_sms_log(self, log_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+        rows = await self._db.update(
+            "sms_logs",
+            filters={"id": f"eq.{int(log_id)}"},
+            payload=payload,
+        )
+        return rows[0] if rows else None

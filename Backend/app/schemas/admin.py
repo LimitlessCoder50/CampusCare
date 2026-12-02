@@ -4,9 +4,13 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.schemas.auth import CategoryBadge, OfficeRole
+from app.schemas.category import RoomItem
 from app.schemas.common import (
     clean_optional_text,
     clean_required_text,
+    normalize_code_text,
+    normalize_room_name,
+    normalize_title_text,
     validate_optional_ph_phone,
 )
 from app.schemas.ticket import TicketSummaryResponse, TicketUpdateItem
@@ -53,7 +57,8 @@ class MaintenanceInviteCreateRequest(BaseModel):
     @field_validator("department")
     @classmethod
     def _strip_dept(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None
 
 
 class MaintenanceInvitationResponse(BaseModel):
@@ -99,7 +104,8 @@ class AdminMaintenanceUpdateRequest(BaseModel):
     @field_validator("department")
     @classmethod
     def _strip_dept(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None
 
 
 class AdminUserItem(BaseModel):
@@ -130,12 +136,12 @@ class AdminCategoryCreateRequest(BaseModel):
     @field_validator("name")
     @classmethod
     def _strip_name(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Category name")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Category name"))
 
     @field_validator("description")
     @classmethod
     def _strip_desc(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return clean_optional_text(value, multiline=True)
 
 
 class AdminCategoryUpdateRequest(BaseModel):
@@ -150,12 +156,12 @@ class AdminCategoryUpdateRequest(BaseModel):
     def _strip_opt_name(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return clean_required_text(value, min_length=2, label="Category name")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Category name"))
 
     @field_validator("description")
     @classmethod
     def _strip_opt_desc(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return clean_optional_text(value, multiline=True)
 
 
 class AdminTicketSummary(TicketSummaryResponse):
@@ -219,12 +225,12 @@ class DepartmentCreateRequest(BaseModel):
     @field_validator("code")
     @classmethod
     def _clean_code(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Department code").upper()
+        return normalize_code_text(clean_required_text(value, min_length=2, label="Department code"))
 
     @field_validator("name")
     @classmethod
     def _clean_dept_name(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Department name")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Department name"))
 
 
 class DepartmentUpdateRequest(BaseModel):
@@ -239,14 +245,14 @@ class DepartmentUpdateRequest(BaseModel):
     def _clean_opt_code(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return clean_required_text(value, min_length=2, label="Department code").upper()
+        return normalize_code_text(clean_required_text(value, min_length=2, label="Department code"))
 
     @field_validator("name")
     @classmethod
     def _clean_opt_dept_name(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return clean_required_text(value, min_length=2, label="Department name")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Department name"))
 
 
 class DepartmentResponse(BaseModel):
@@ -255,3 +261,132 @@ class DepartmentResponse(BaseModel):
     name: str
     is_active: bool = True
     created_at: str | None = None
+
+
+class BuildingCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str = Field(min_length=2, max_length=120)
+    code: str | None = Field(default=None, max_length=20)
+
+    @field_validator("name")
+    @classmethod
+    def _clean_bldg_name(cls, value: str) -> str:
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Building name"))
+
+    @field_validator("code")
+    @classmethod
+    def _clean_bldg_code(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        return normalize_code_text(cleaned) if cleaned else None
+
+
+class BuildingUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    code: str | None = Field(default=None, max_length=20)
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _clean_opt_bldg_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Building name"))
+
+    @field_validator("code")
+    @classmethod
+    def _clean_opt_bldg_code(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        return normalize_code_text(cleaned) if cleaned else None
+
+
+class RoomCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    building_id: int = Field(ge=1)
+    name: str = Field(min_length=1, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def _clean_room_name(cls, value: str) -> str:
+        cleaned = normalize_room_name(clean_required_text(value, min_length=1, label="Room name"))
+        if len(cleaned) > 120:
+            raise ValueError("Room name must be 120 characters or fewer.")
+        return cleaned
+
+
+class RoomUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _clean_opt_room_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = normalize_room_name(clean_required_text(value, min_length=1, label="Room name"))
+        if len(cleaned) > 120:
+            raise ValueError("Room name must be 120 characters or fewer.")
+        return cleaned
+
+
+class RoomBulkCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    building_id: int = Field(ge=1)
+    names: list[str] = Field(min_length=1, max_length=100)
+
+    @field_validator("names")
+    @classmethod
+    def _clean_bulk_names(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in values:
+            text = normalize_room_name(raw)
+            if not text:
+                continue
+            if len(text) > 120:
+                raise ValueError("Each room name must be 120 characters or fewer.")
+            cleaned.append(text)
+        if not cleaned:
+            raise ValueError("At least one valid room name is required.")
+        if len(cleaned) > 100:
+            raise ValueError("You can add up to 100 rooms at a time.")
+        return cleaned
+
+
+class RoomBulkCreateResponse(BaseModel):
+    created: list[RoomItem] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)
+
+
+class AdminSMSTestRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    phone_number: str = Field(min_length=9, max_length=30)
+    message: str | None = Field(default=None, max_length=160)
+
+    @field_validator("phone_number")
+    @classmethod
+    def _clean_test_phone(cls, value: str) -> str:
+        normalized = validate_optional_ph_phone(value)
+        if not normalized:
+            raise ValueError("Please enter a valid Philippine mobile number (e.g., 09171234567).")
+        return normalized
+
+    @field_validator("message")
+    @classmethod
+    def _clean_test_message(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
+class AdminSMSTestResponse(BaseModel):
+    success: bool
+    status: str
+    recipient_masked: str
+    attempt_count: int = 0
+    gateway_message_id: str | None = None
+    detail: str

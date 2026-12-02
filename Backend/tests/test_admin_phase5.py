@@ -35,12 +35,17 @@ class Phase5FakeSupabaseGateway:
         self.tables: dict[str, list[dict]] = {
             "users": [],
             "maintenance_personnel": [],
+            "supply_office_personnel": [],
+            "budget_office_personnel": [],
             "admins": [],
             "categories": [
                 {"id": 1, "name": "Electrical", "description": "Outlets & wiring", "is_active": True},
                 {"id": 2, "name": "Plumbing", "description": "Water & sinks", "is_active": True},
                 {"id": 3, "name": "HVAC / Aircon", "description": "Cooling units", "is_active": True},
             ],
+            "buildings": [],
+            "rooms": [],
+            "assets": [],
             "maintenance_specialties": [],
             "maintenance_invitations": [],
             "tickets": [],
@@ -49,6 +54,8 @@ class Phase5FakeSupabaseGateway:
             "audit_logs": [],
         }
         self._cat_seq = 4
+        self._building_seq = 1
+        self._room_seq = 1
         self._ticket_seq = 0
         self._auto_id = 1
 
@@ -67,6 +74,10 @@ class Phase5FakeSupabaseGateway:
                     if str(val).lower() != target.lower():
                         return False
                 elif val is None or str(val) != target:
+                    return False
+            elif expr.startswith("neq."):
+                target = expr[4:]
+                if val is not None and str(val) == target:
                     return False
             elif expr.startswith("gte."):
                 target = expr[4:]
@@ -116,6 +127,16 @@ class Phase5FakeSupabaseGateway:
             row["id"] = self._cat_seq
             self._cat_seq += 1
             row.setdefault("created_at", now_iso)
+        elif table == "buildings":
+            row["id"] = self._building_seq
+            self._building_seq += 1
+            row.setdefault("is_active", True)
+            row.setdefault("created_at", now_iso)
+        elif table == "rooms":
+            row["id"] = self._room_seq
+            self._room_seq += 1
+            row.setdefault("is_active", True)
+            row.setdefault("created_at", now_iso)
         elif table == "tickets":
             row.setdefault("id", str(uuid.uuid4()))
             self._ticket_seq += 1
@@ -148,6 +169,13 @@ class Phase5FakeSupabaseGateway:
         return updated
 
     async def delete(self, table: str, *, filters: dict[str, str]) -> None:
+        if table == "buildings":
+            removed_ids = {
+                r["id"] for r in self.tables.get("buildings", []) if self._matches(r, filters)
+            }
+            self.tables["rooms"] = [
+                rm for rm in self.tables.get("rooms", []) if rm.get("building_id") not in removed_ids
+            ]
         self.tables[table] = [r for r in self.tables.get(table, []) if not self._matches(r, filters)]
 
     async def get_user_from_token(self, access_token: str) -> dict:
@@ -223,6 +251,44 @@ class Phase5FakeSupabaseGateway:
             self._auto_id += 1
         return uid, tok
 
+    def seed_supply(self, email: str = "supply@evsu.edu.ph") -> tuple[str, str]:
+        uid = str(uuid.uuid4())
+        tok = f"tok-{uid}"
+        self.auth_users[uid] = {"id": uid, "email": email}
+        self.tokens[tok] = uid
+        self.tables["supply_office_personnel"].append(
+            {
+                "id": uid,
+                "first_name": "Yuki",
+                "middle_name": None,
+                "last_name": "Nakano",
+                "email": email,
+                "phone_number": None,
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        return uid, tok
+
+    def seed_budget(self, email: str = "budget@evsu.edu.ph") -> tuple[str, str]:
+        uid = str(uuid.uuid4())
+        tok = f"tok-{uid}"
+        self.auth_users[uid] = {"id": uid, "email": email}
+        self.tokens[tok] = uid
+        self.tables["budget_office_personnel"].append(
+            {
+                "id": uid,
+                "first_name": "Clara",
+                "middle_name": None,
+                "last_name": "Reyes",
+                "email": email,
+                "phone_number": None,
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        return uid, tok
+
 
 def _build_env():
     settings = Settings(
@@ -233,6 +299,7 @@ def _build_env():
         otp_encryption_secret="test-secret",
         email_provider="console",
         sms_provider="mock",
+        sms_gateway_enabled=False,
     )
     gw = Phase5FakeSupabaseGateway()
     email_prov = Phase5FakeEmailProvider()
@@ -424,4 +491,183 @@ def test_users_categories_ticket_overrides_and_analytics():
     assert a_body["kpis"]["sms_sent_count"] == 1
     assert len(a_body["monthly_trend"]) == 6
     assert any(b["label"] == "IT Building" and b["count"] == 1 for b in a_body["by_building"])
+
+
+def test_admin_buildings_rooms_crud_rbac_and_locations_lookup():
+    client, gw, _ = _build_env()
+    _, admin_tok = gw.seed_admin()
+    _, user_tok = gw.seed_user()
+    _, tech_tok = gw.seed_tech()
+    _, supply_tok = gw.seed_supply()
+    _, budget_tok = gw.seed_budget()
+
+    # 1. Admin creates buildings and rooms (verifying automatic sanitization)
+    b1_res = client.post(
+        "/api/v1/admin/buildings",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"name": "  it   building  ", "code": "itb"},
+    )
+    assert b1_res.status_code == 201
+    b1_id = b1_res.json()["id"]
+    assert b1_res.json()["name"] == "IT Building"
+    assert b1_res.json()["code"] == "ITB"
+
+    # Case-insensitive duplicate building rejected
+    dup_bldg = client.post(
+        "/api/v1/admin/buildings",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"name": "  it building  "},
+    )
+    assert dup_bldg.status_code == 409
+
+    # Create a second building with lowercase text ("engineering office" -> "Engineering Office") and toggle inactive
+    b2_res = client.post(
+        "/api/v1/admin/buildings",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"name": "engineering office", "code": "eng"},
+    )
+    assert b2_res.status_code == 201
+    assert b2_res.json()["name"] == "Engineering Office"
+    assert b2_res.json()["code"] == "ENG"
+    b2_id = b2_res.json()["id"]
+    assert client.patch(
+        f"/api/v1/admin/buildings/{b2_id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"is_active": False},
+    ).status_code == 200
+
+    # Admin creates rooms under IT Building (sanitizing messy input like "room201" -> "Room 201")
+    r1_res = client.post(
+        "/api/v1/admin/rooms",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"building_id": b1_id, "name": "room201"},
+    )
+    assert r1_res.status_code == 201
+    assert r1_res.json()["name"] == "Room 201"
+    r1_id = r1_res.json()["id"]
+
+    r2_res = client.post(
+        "/api/v1/admin/rooms",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"building_id": b1_id, "name": "Storage Vault"},
+    )
+    assert r2_res.status_code == 201
+    r2_id = r2_res.json()["id"]
+    assert client.patch(
+        f"/api/v1/admin/rooms/{r2_id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"is_active": False},
+    ).status_code == 200
+
+    # Duplicate room in same building rejected
+    dup_room = client.post(
+        "/api/v1/admin/rooms",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"building_id": b1_id, "name": "room 201"},
+    )
+    assert dup_room.status_code == 409
+
+    # Bulk create rooms: sanitizes inputs, creates new rooms, deduplicates in-batch, skips existing gracefully
+    bulk_res = client.post(
+        "/api/v1/admin/rooms/bulk",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={
+            "building_id": b1_id,
+            "names": ["room201", "rm.202", "room 202", "computer lab1", "cr1"],
+        },
+    )
+    assert bulk_res.status_code == 201
+    bulk_body = bulk_res.json()
+    assert [r["name"] for r in bulk_body["created"]] == ["Room 202", "Computer Lab 1", "CR 1"]
+    assert bulk_body["skipped"] == ["Room 201"]
+
+    # Bulk create where all already exist returns 409
+    bulk_all_dup = client.post(
+        "/api/v1/admin/rooms/bulk",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"building_id": b1_id, "names": ["room202", "CR 1"]},
+    )
+    assert bulk_all_dup.status_code == 409
+
+    # Admin updates building & room
+    upd_bldg = client.patch(
+        f"/api/v1/admin/buildings/{b1_id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"code": "IT-BLDG"},
+    )
+    assert upd_bldg.status_code == 200
+    assert upd_bldg.json()["code"] == "IT-BLDG"
+
+    upd_room = client.patch(
+        f"/api/v1/admin/rooms/{r1_id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"name": "Room 201-A"},
+    )
+    assert upd_room.status_code == 200
+    assert upd_room.json()["name"] == "Room 201-A"
+
+    # 2. Non-admin roles strictly receive 403 Forbidden on create/edit/delete
+    for tok in (user_tok, tech_tok, supply_tok, budget_tok):
+        hdr = {"Authorization": f"Bearer {tok}"}
+        assert client.post("/api/v1/admin/buildings", headers=hdr, json={"name": "Sneaky Hall"}).status_code == 403
+        assert client.patch(f"/api/v1/admin/buildings/{b1_id}", headers=hdr, json={"name": "Hacked"}).status_code == 403
+        assert client.delete(f"/api/v1/admin/buildings/{b1_id}", headers=hdr).status_code == 403
+        assert client.post("/api/v1/admin/rooms", headers=hdr, json={"building_id": b1_id, "name": "Room 999"}).status_code == 403
+        assert client.post("/api/v1/admin/rooms/bulk", headers=hdr, json={"building_id": b1_id, "names": ["Room 998", "Room 999"]}).status_code == 403
+        assert client.patch(f"/api/v1/admin/rooms/{r1_id}", headers=hdr, json={"name": "Hacked"}).status_code == 403
+        assert client.delete(f"/api/v1/admin/rooms/{r1_id}", headers=hdr).status_code == 403
+
+    # 3. Seed one active asset and one retired asset to verify /locations payload
+    gw.tables["assets"].extend(
+        [
+            {
+                "id": str(uuid.uuid4()),
+                "asset_tag": "EVSU-AST-001",
+                "name": "Carrier Split AC",
+                "building": "IT Building",
+                "room": "Room 201-A",
+                "category_id": 3,
+                "status": "active",
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "asset_tag": "EVSU-AST-002",
+                "name": "Retired Projector",
+                "building": "IT Building",
+                "room": "Room 201-A",
+                "category_id": 1,
+                "status": "retired",
+            },
+        ]
+    )
+
+    # 4. Authenticated lookup works on both /api/v1/locations and /api/locations
+    for path in ("/api/v1/locations", "/api/locations"):
+        for tok in (user_tok, supply_tok, tech_tok, budget_tok, admin_tok):
+            loc_res = client.get(path, headers={"Authorization": f"Bearer {tok}"})
+            assert loc_res.status_code == 200
+            body = loc_res.json()
+            assert len(body["buildings"]) == 1
+            assert body["buildings"][0]["name"] == "IT Building"
+            assert sorted(r["name"] for r in body["buildings"][0]["rooms"]) == [
+                "CR 1",
+                "Computer Lab 1",
+                "Room 201-A",
+                "Room 202",
+            ]
+            assert [a["asset_tag"] for a in body["assets"]] == ["EVSU-AST-001"]
+
+    # 5. Admin can delete rooms and buildings
+    assert client.delete(
+        f"/api/v1/admin/rooms/{r1_id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    ).status_code == 200
+    assert client.delete(
+        f"/api/v1/admin/buildings/{b2_id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    ).status_code == 200
+    listed = client.get("/api/v1/admin/buildings", headers={"Authorization": f"Bearer {admin_tok}"})
+    assert listed.status_code == 200
+    assert [b["id"] for b in listed.json()] == [b1_id]
+
 

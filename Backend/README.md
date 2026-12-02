@@ -32,8 +32,7 @@ Modular **Router -> Service -> Repository -> Pluggable Provider** backend for th
    *(Or use VS Code **Live Server** on port `5500` serving the `Frontend/` folder.)*
 
    Open any portal in your browser using `127.0.0.1` (keep `127.0.0.1` instead of `localhost` so Google OAuth matches your Supabase Redirect URL):
-   - **Student / Faculty Portal:** `http://127.0.0.1:5500/` (redirects to `/users/login.html`)
-   - **Maintenance Personnel Portal:** `http://127.0.0.1:5500/maintenance/login.html`
+   - **Unified Portal (Reporters, Maintenance, Supply & Budget Staff):** `http://127.0.0.1:5500/` (redirects to `/users/login.html`)
    - **Administrator Portal:** `http://127.0.0.1:5500/admin/login.html`
 
 5. **Run Automated Tests (from `Backend/`):**

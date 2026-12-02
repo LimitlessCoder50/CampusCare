@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.common import (
     clean_optional_text,
     clean_required_text,
+    normalize_code_text,
+    normalize_room_name,
+    normalize_title_text,
     validate_optional_ph_phone,
 )
 
@@ -56,17 +59,17 @@ class SparePartCreateRequest(BaseModel):
     @classmethod
     def _clean_sku(cls, value: str | None) -> str | None:
         cleaned = clean_optional_text(value)
-        return cleaned.upper() if cleaned else None
+        return normalize_code_text(cleaned) if cleaned else None
 
     @field_validator("name")
     @classmethod
     def _clean_name(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Part name")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Part name"))
 
     @field_validator("unit")
     @classmethod
     def _clean_unit(cls, value: str) -> str:
-        return clean_required_text(value, min_length=1, label="Unit")
+        return clean_required_text(value, min_length=1, label="Unit").lower()
 
 
 class SparePartUpdateRequest(BaseModel):
@@ -106,7 +109,14 @@ class SparePartUpdateRequest(BaseModel):
     def _clean_opt_name(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return clean_required_text(value, min_length=2, label="Part name")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Part name"))
+
+    @field_validator("unit")
+    @classmethod
+    def _clean_opt_unit(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return clean_required_text(value, min_length=1, label="Unit").lower()
 
 
 class StockAdjustRequest(BaseModel):
@@ -176,17 +186,35 @@ class AssetCreateRequest(BaseModel):
     @field_validator("asset_tag")
     @classmethod
     def _clean_tag(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Asset tag").upper()
+        return normalize_code_text(clean_required_text(value, min_length=2, label="Asset tag"))
 
     @field_validator("name")
     @classmethod
     def _clean_req(cls, value: str) -> str:
-        return clean_required_text(value, min_length=1, label="Field")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Asset name"))
 
-    @field_validator("building", "room", "brand", "serial_number", "supplier", "supplier_contact", "purchase_date", "warranty_expires_at")
+    @field_validator("building", "brand", "supplier")
+    @classmethod
+    def _clean_opt_title(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None
+
+    @field_validator("serial_number")
+    @classmethod
+    def _clean_opt_serial(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        return normalize_code_text(cleaned) if cleaned else None
+
+    @field_validator("supplier_contact", "purchase_date", "warranty_expires_at")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
+
+    @field_validator("room")
+    @classmethod
+    def _clean_opt_room(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        return normalize_room_name(cleaned) if cleaned else None
 
 
 class AssetUpdateRequest(BaseModel):
@@ -205,10 +233,28 @@ class AssetUpdateRequest(BaseModel):
     warranty_expires_at: str | None = Field(default=None, max_length=30)
     status: AssetStatus | None = None
 
-    @field_validator("building", "room", "brand", "serial_number", "supplier", "supplier_contact", "purchase_date", "warranty_expires_at")
+    @field_validator("name", "building", "brand", "supplier")
+    @classmethod
+    def _clean_opt_title(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None
+
+    @field_validator("serial_number")
+    @classmethod
+    def _clean_opt_serial(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        return normalize_code_text(cleaned) if cleaned else None
+
+    @field_validator("supplier_contact", "purchase_date", "warranty_expires_at")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
+
+    @field_validator("room")
+    @classmethod
+    def _clean_opt_room(cls, value: str | None) -> str | None:
+        cleaned = clean_optional_text(value)
+        return normalize_room_name(cleaned) if cleaned else None
 
 
 class AssetResponse(BaseModel):
@@ -246,17 +292,50 @@ class PartsRequestCreateRequest(BaseModel):
     @field_validator("item_name")
     @classmethod
     def _clean_item(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Requested item")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Requested item"))
 
     @field_validator("justification")
     @classmethod
     def _clean_just(cls, value: str) -> str:
-        return clean_required_text(value, min_length=5, label="Justification")
+        return clean_required_text(value, min_length=5, label="Justification", multiline=True)
 
     @field_validator("spare_part_id", "asset_id")
     @classmethod
     def _clean_id(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
+
+
+class PartsRequestLineItem(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    request_type: PartsRequestType = "spare_part"
+    item_name: str = Field(min_length=2, max_length=160)
+    quantity: int = Field(default=1, ge=1, le=500)
+    spare_part_id: str | None = None
+    asset_id: str | None = None
+
+    @field_validator("item_name")
+    @classmethod
+    def _clean_line_item(cls, value: str) -> str:
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Requested item"))
+
+    @field_validator("spare_part_id", "asset_id")
+    @classmethod
+    def _clean_line_id(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
+class PartsRequestBatchCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    items: list[PartsRequestLineItem] = Field(min_length=1, max_length=10)
+    justification: str = Field(min_length=5, max_length=1000)
+    department_id: int | None = Field(default=None, ge=1)
+
+    @field_validator("justification")
+    @classmethod
+    def _clean_batch_just(cls, value: str) -> str:
+        return clean_required_text(value, min_length=5, label="Justification", multiline=True)
 
 
 class PartsRequestIssueRequest(BaseModel):
@@ -313,12 +392,17 @@ class PartsRequestPlaceOrderRequest(BaseModel):
     @field_validator("order_reference")
     @classmethod
     def _clean_ref(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Order / PO reference")
+        return normalize_code_text(clean_required_text(value, min_length=2, label="Order / PO reference"))
 
-    @field_validator("expected_delivery_date", "supply_remarks")
+    @field_validator("expected_delivery_date")
     @classmethod
-    def _clean_opt(cls, value: str | None) -> str | None:
+    def _clean_opt_eta(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
+
+    @field_validator("supply_remarks")
+    @classmethod
+    def _clean_opt_rem(cls, value: str | None) -> str | None:
+        return clean_optional_text(value, multiline=True)
 
 
 class SupplyDirectRequestCreate(BaseModel):
@@ -338,17 +422,17 @@ class SupplyDirectRequestCreate(BaseModel):
     @field_validator("item_name")
     @classmethod
     def _clean_item(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="Requested item")
+        return normalize_title_text(clean_required_text(value, min_length=2, label="Requested item"))
 
     @field_validator("unit")
     @classmethod
     def _clean_unit(cls, value: str) -> str:
-        return clean_required_text(value, min_length=1, label="Unit")
+        return clean_required_text(value, min_length=1, label="Unit").lower()
 
     @field_validator("quotation_notes")
     @classmethod
     def _clean_quote(cls, value: str) -> str:
-        return clean_required_text(value, min_length=5, label="Quotation / justification notes")
+        return clean_required_text(value, min_length=5, label="Quotation / justification notes", multiline=True)
 
     @field_validator("spare_part_id")
     @classmethod
@@ -372,7 +456,7 @@ class PartsRequestArriveRequest(BaseModel):
         cleaned = clean_optional_text(value)
         if cleaned is not None and len(cleaned) < 1:
             raise ValueError("Brand is required.")
-        return cleaned
+        return normalize_title_text(cleaned) if cleaned else None
 
     @field_validator("supplier")
     @classmethod
@@ -380,7 +464,7 @@ class PartsRequestArriveRequest(BaseModel):
         cleaned = clean_optional_text(value)
         if cleaned is not None and len(cleaned) < 2:
             raise ValueError("Seller / Supplier must be at least 2 characters.")
-        return cleaned
+        return normalize_title_text(cleaned) if cleaned else None
 
     @field_validator("supplier_contact")
     @classmethod

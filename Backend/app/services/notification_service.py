@@ -2,6 +2,7 @@
 
 import logging
 from typing import Any
+import uuid
 
 from app.core.config import Settings
 from app.core.exceptions import NotFoundError, ValidationError
@@ -13,9 +14,11 @@ from app.repositories.category_repo import CategoryRepository
 from app.repositories.log_repo import LogRepository
 from app.repositories.maintenance_repo import MaintenanceRepository
 from app.repositories.ticket_repo import TicketRepository
+from app.repositories.user_repo import UserRepository
 from app.schemas.common import format_display_name
 from app.schemas.logs import AuditLogResponse, NotificationLogResponse
 from app.services.audit_service import AuditService
+from app.services.sms import AndroidSMSGatewayService, build_ticket_assigned_message, mask_phone_number
 
 logger = logging.getLogger("campuscare.notify")
 
@@ -34,6 +37,8 @@ class NotificationService:
         maintenance_repo: MaintenanceRepository,
         category_repo: CategoryRepository,
         audit_service: AuditService,
+        sms_gateway: AndroidSMSGatewayService | None = None,
+        user_repo: UserRepository | None = None,
     ) -> None:
         self._settings = settings
         self._sms = sms_provider
@@ -43,6 +48,8 @@ class NotificationService:
         self._maintenance = maintenance_repo
         self._categories = category_repo
         self._audit = audit_service
+        self._sms_gateway = sms_gateway
+        self._users = user_repo
 
     @staticmethod
     def format_sms_message(
@@ -51,10 +58,14 @@ class NotificationService:
         *,
         is_reopened: bool = False,
     ) -> str:
-        prefix = "REOPENED " if is_reopened else "New "
-        return (
-            f"[CampusCare] {prefix}{category_name} {ticket['ticket_code']}: "
-            f"{ticket['asset']} at {ticket['building']} - {ticket['room']}."
+        return build_ticket_assigned_message(
+            ticket_code=str(ticket.get("ticket_code") or ""),
+            building=str(ticket.get("building") or ""),
+            room=str(ticket.get("room") or ""),
+            asset=str(ticket.get("asset") or ""),
+            category_name=category_name,
+            priority=ticket.get("priority"),
+            is_reopened=is_reopened,
         )
 
     async def _send_email_fallback(
@@ -68,7 +79,7 @@ class NotificationService:
     ) -> dict[str, Any]:
         tech_id = str(technician["id"])
         tech_email = technician["email"]
-        portal_url = f"{self._settings.frontend_base_url}/maintenance/login.html"
+        portal_url = f"{self._settings.frontend_base_url}/users/login.html"
 
         msg = build_ticket_alert_email(
             to_email=tech_email,
@@ -120,6 +131,7 @@ class NotificationService:
         category_name: str,
         technician: dict[str, Any],
         is_reopened: bool = False,
+        resend_log_id: int | None = None,
     ) -> dict[str, Any]:
         """Attempt SMS when phone is present; automatically fail over to Gmail on failure or missing phone."""
         tech_id = str(technician["id"])
@@ -136,26 +148,55 @@ class NotificationService:
 
         sms_body = self.format_sms_message(ticket, category_name, is_reopened=is_reopened)
         phone = raw_phone
-        try:
-            normalized_phone = normalize_ph_phone(raw_phone)
-            if not normalized_phone:
-                raise ValidationError("Recipient mobile number is invalid.")
-            phone = normalized_phone
-            sms_res = await self._sms.send_sms(phone, sms_body)
-        except ValidationError as exc:
-            sms_res = SMSResult(
-                success=False,
-                provider=self._sms.name,
-                status="failed",
-                error_message=exc.message,
+
+        if self._sms_gateway and self._sms_gateway.is_enabled:
+            override_key = (
+                f"ticket:{ticket['id']}:resend:{resend_log_id}:{uuid.uuid4().hex[:8]}"
+                if resend_log_id is not None
+                else None
             )
-        except Exception as exc:  # defensive: treat uncaught adapter error as failed SMS
-            sms_res = SMSResult(
-                success=False,
-                provider=self._sms.name,
-                status="failed",
-                error_message=str(exc),
+            outcome = await self._sms_gateway.send_ticket_assigned_sms(
+                ticket=ticket,
+                technician=technician,
+                category_name=category_name,
+                is_reopened=is_reopened,
+                idempotency_key_override=override_key,
             )
+            if outcome.status == "skipped":
+                return {"sms_sent": 0, "email_fallback": 0, "failed": 0, "skipped": 1}
+            phone = outcome.recipient_masked
+            sms_res = SMSResult(
+                success=outcome.success,
+                provider=self._sms_gateway.name,
+                status="sent" if outcome.success else "failed",
+                raw_response={
+                    "gateway_message_id": outcome.gateway_message_id,
+                    "attempt_count": outcome.attempt_count,
+                    "idempotency_key": outcome.idempotency_key,
+                },
+                error_message=outcome.error,
+            )
+        else:
+            try:
+                normalized_phone = normalize_ph_phone(raw_phone)
+                if not normalized_phone:
+                    raise ValidationError("Recipient mobile number is invalid.")
+                phone = normalized_phone
+                sms_res = await self._sms.send_sms(phone, sms_body)
+            except ValidationError as exc:
+                sms_res = SMSResult(
+                    success=False,
+                    provider=self._sms.name,
+                    status="failed",
+                    error_message=exc.message,
+                )
+            except Exception as exc:  # defensive: treat uncaught adapter error as failed SMS
+                sms_res = SMSResult(
+                    success=False,
+                    provider=self._sms.name,
+                    status="failed",
+                    error_message=str(exc),
+                )
 
         sms_resp_payload = dict(sms_res.raw_response) if sms_res.raw_response else {}
         if sms_res.error_message:
@@ -166,7 +207,7 @@ class NotificationService:
             recipient_id=tech_id,
             channel="sms",
             fallback_reason=None,
-            recipient_address=phone,
+            recipient_address=mask_phone_number(phone) if self._sms_gateway and self._sms_gateway.is_enabled else phone,
             message_body=sms_body,
             provider=sms_res.provider,
             status=sms_res.status,
@@ -292,7 +333,9 @@ class NotificationService:
             category_name=category_name,
             technician=technician,
             is_reopened=False,
+            resend_log_id=log_id,
         )
+        latest_log = outcome.get("latest_log") or original
 
         await self._audit.record(
             actor_id=admin_id,
@@ -303,13 +346,36 @@ class NotificationService:
             metadata={
                 "ticket_code": ticket["ticket_code"],
                 "recipient_id": str(technician["id"]),
-                "new_status": outcome["latest_log"]["status"],
+                "new_status": latest_log["status"],
             },
             ip_address=ip_address,
         )
 
-        enriched = await self._enrich_notification_logs([outcome["latest_log"]])
+        enriched = await self._enrich_notification_logs([latest_log])
         return enriched[0]
+
+    async def notify_ticket_resolved_sms(self, ticket_id: str) -> None:
+        """Non-blocking SMS alert when a ticket transitions to Resolved (never raises)."""
+        if not self._sms_gateway or not self._sms_gateway.is_enabled:
+            return
+        try:
+            ticket = await self._tickets.get_by_id(ticket_id)
+            if not ticket or not ticket.get("reporter_id") or not self._users:
+                return
+            reporter = await self._users.get_by_id(str(ticket["reporter_id"]))
+            reporter_phone = (reporter or {}).get("phone_number")
+            if not reporter_phone:
+                return
+            await self._sms_gateway.send_ticket_resolved_sms(
+                ticket=ticket,
+                reporter_phone=str(reporter_phone),
+            )
+        except Exception as exc:
+            logger.warning(
+                "Non-blocking resolved SMS notification failed for ticket=%s: %s",
+                ticket_id,
+                type(exc).__name__,
+            )
 
     async def list_audit_logs(
         self,

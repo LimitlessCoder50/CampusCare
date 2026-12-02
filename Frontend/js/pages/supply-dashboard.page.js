@@ -9,7 +9,7 @@ import {
     isAccessTokenExpiringSoon,
     requirePortalSession,
     updatePortalProfile,
-} from "../core/session.js";
+} from "../core/session.js?v=20261202c";
 import {
     bindPasswordStrength,
     bindPasswordToggles,
@@ -21,9 +21,9 @@ import {
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261201e";
-import { authService } from "../services/auth.service.js?v=20261127e";
-import { supplyService } from "../services/supply.service.js?v=20261201d";
+} from "../core/ui.js?v=20261203a";
+import { authService } from "../services/auth.service.js?v=20261202c";
+import { supplyService } from "../services/supply.service.js?v=20261202e";
 
 const REQ_STATUS_META = {
     pending_supply: { label: "Pending Supply", cls: "text-bg-warning" },
@@ -77,6 +77,7 @@ const state = {
     assets: [],
     categories: [],
     departments: [],
+    locations: { buildings: [], assets: [] },
     activeRequest: null,
     issueSelectedPartId: null,
     editingPart: null,
@@ -152,6 +153,21 @@ function renderTableSkeleton(tbodyId, cols, rows = 4) {
     `).join("");
 }
 
+function updateOrdersNavBadge() {
+    const readyCount = state.readyOrders.length;
+    const dueTodayCount = state.incomingOrders.filter(
+        (r) => getDeliveryEtaInfo(r.budget_request?.expected_delivery_date).status === "due_today"
+    ).length;
+    const badgeCount = readyCount + dueTodayCount;
+    const badgeText = badgeCount > 99 ? "99+" : String(badgeCount);
+    ["sidebarOrdersBadge", "mobileOrdersBadge"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = badgeText;
+        el.hidden = badgeCount <= 0;
+    });
+}
+
 function renderSupplyStats() {
     const s = state.stats || {};
     document.getElementById("kpiPendingSupply").textContent = String(s.pending_supply || 0);
@@ -161,19 +177,12 @@ function renderSupplyStats() {
     );
     document.getElementById("kpiLowStock").textContent = String(s.low_stock_parts || 0);
 
-    const activeOrdersCount = Number(s.ordered || 0);
-    const badgeText = activeOrdersCount > 99 ? "99+" : String(activeOrdersCount);
-    ["sidebarOrdersBadge", "mobileOrdersBadge"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.textContent = badgeText;
-        el.hidden = activeOrdersCount <= 0;
-    });
+    updateOrdersNavBadge();
 
     const kpiReady = document.getElementById("kpiOrdersReady");
     const kpiIncoming = document.getElementById("kpiOrdersIncoming");
     if (kpiReady) kpiReady.textContent = String(s.budget_approved || 0);
-    if (kpiIncoming) kpiIncoming.textContent = String(activeOrdersCount);
+    if (kpiIncoming) kpiIncoming.textContent = String(Number(s.ordered || 0));
 }
 
 function getLocalTodayIso() {
@@ -220,11 +229,17 @@ function notifyDueDeliveries(incomingOrders) {
         if (!eta.isDue) return;
         if (state.notifiedDueOrderIds.has(req.id)) return;
         state.notifiedDueOrderIds.add(req.id);
-        const poRef = req.budget_request?.order_reference ? ` · PO ${req.budget_request.order_reference}` : "";
+        const rawRef = (req.budget_request?.order_reference || "").trim();
+        const poRef = rawRef ? (/^po[\s#-]/i.test(rawRef) ? ` · ${rawRef}` : ` · PO ${rawRef}`) : "";
         const msg = eta.status === "overdue"
             ? `Order ${req.request_code} (${req.item_name}${poRef}) is past its estimated delivery date (${req.budget_request.expected_delivery_date}).`
             : `Order ${req.request_code} (${req.item_name}${poRef}) is estimated to arrive today!`;
-        showToast(msg, eta.status === "overdue" ? "error" : "info");
+        showToast(
+            msg,
+            eta.status === "overdue" ? "warning" : "info",
+            5500,
+            eta.status === "overdue" ? "Delivery Overdue" : "Arriving Today"
+        );
     });
 }
 
@@ -232,6 +247,7 @@ function syncOrderBucketsFromRequests(requests) {
     if (state.statusFilter !== "all" || (state.searchQuery || "").trim() !== "") return;
     state.readyOrders = (requests || []).filter((r) => r.status === "budget_approved");
     state.incomingOrders = (requests || []).filter((r) => r.status === "ordered");
+    updateOrdersNavBadge();
     notifyDueDeliveries(state.incomingOrders);
     if (state.activeView === "viewOrders") {
         renderOrders();
@@ -241,6 +257,7 @@ function syncOrderBucketsFromRequests(requests) {
 }
 
 function updateOrdersTabCountsAndBanner() {
+    updateOrdersNavBadge();
     const readyCountEl = document.getElementById("ordersReadyTabCount");
     const incCountEl = document.getElementById("ordersIncomingTabCount");
     if (readyCountEl) readyCountEl.textContent = String(state.readyOrders.length);
@@ -446,6 +463,45 @@ function switchView(viewId) {
     }
 }
 
+function syncAssetRoomSuggestions() {
+    const bldgSelect = document.getElementById("assetBuildingSelect");
+    const datalist = document.getElementById("assetRoomSuggestions");
+    if (!bldgSelect || !datalist) return;
+    const chosen = bldgSelect.value.trim().toLowerCase();
+    datalist.innerHTML = "";
+    if (!chosen) return;
+    const bldg = (state.locations?.buildings || []).find(
+        (b) => String(b.name || "").trim().toLowerCase() === chosen
+    );
+    (bldg?.rooms || []).forEach((room) => {
+        const opt = document.createElement("option");
+        opt.value = room.name;
+        datalist.appendChild(opt);
+    });
+}
+
+function populateAssetBuildingSelect(selectedBuilding = "") {
+    const el = document.getElementById("assetBuildingSelect");
+    if (!el) return;
+    const targetVal = selectedBuilding !== undefined ? selectedBuilding : (el.value || "");
+    el.innerHTML = '<option value="">— Unassigned (Supply Storeroom) —</option>';
+    const buildings = state.locations?.buildings || [];
+    buildings.forEach((b) => {
+        const opt = document.createElement("option");
+        opt.value = b.name;
+        opt.textContent = b.code ? `${b.name} (${b.code})` : b.name;
+        el.appendChild(opt);
+    });
+    if (targetVal && !buildings.some((b) => b.name === targetVal)) {
+        const legacyOpt = document.createElement("option");
+        legacyOpt.value = targetVal;
+        legacyOpt.textContent = targetVal;
+        el.appendChild(legacyOpt);
+    }
+    el.value = targetVal || "";
+    syncAssetRoomSuggestions();
+}
+
 function populateCatalogSelects() {
     const catOpts = state.categories.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
     const deptOpts = state.departments.map((d) => `<option value="${d.id}">${d.code} — ${d.name}</option>`).join("");
@@ -463,19 +519,25 @@ function populateCatalogSelects() {
         const el = document.getElementById(id);
         if (el) el.innerHTML = deptOpts;
     });
+    populateAssetBuildingSelect();
 }
 
 async function loadCatalogs() {
-    const [cats, depts, parts, assets] = await Promise.all([
+    const [cats, depts, parts, assets, locations] = await Promise.all([
         supplyService.listCategories(state.session.accessToken),
         supplyService.listDepartments(state.session.accessToken),
         supplyService.listParts(state.session.accessToken),
         supplyService.listAssets(state.session.accessToken),
+        supplyService.listLocations(state.session.accessToken).catch(() => ({ buildings: [], assets: [] })),
     ]);
     state.categories = cats || [];
     state.departments = depts || [];
     state.parts = parts || [];
     state.assets = assets || [];
+    state.locations = {
+        buildings: Array.isArray(locations?.buildings) ? locations.buildings : [],
+        assets: Array.isArray(locations?.assets) ? locations.assets : [],
+    };
     populateCatalogSelects();
     writeSupplyCache({
         categories: state.categories,
@@ -483,6 +545,231 @@ async function loadCatalogs() {
         parts: state.parts,
         assets: state.assets,
     });
+}
+
+function buildSupplyActionButtons(req) {
+    const actions = document.createElement("div");
+    actions.className = "d-flex flex-wrap gap-2";
+    if (req.status === "pending_supply") {
+        const btnIssue = document.createElement("button");
+        btnIssue.className = "btn btn-sm btn-success fw-semibold";
+        btnIssue.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Issue from Stock`;
+        btnIssue.onclick = (e) => { e.stopPropagation(); openIssueModal(req); };
+        const btnBudget = document.createElement("button");
+        btnBudget.className = "btn btn-sm btn-outline-primary fw-semibold";
+        btnBudget.innerHTML = `<i class="bi bi-cash-coin me-1"></i> Request Budget`;
+        btnBudget.onclick = (e) => { e.stopPropagation(); openEscalateModal(req); };
+        actions.append(btnIssue, btnBudget);
+        if (!req.is_direct_request) {
+            const btnDecline = document.createElement("button");
+            btnDecline.className = "btn btn-sm btn-outline-danger fw-semibold";
+            btnDecline.innerHTML = `<i class="bi bi-x-circle me-1"></i> Decline`;
+            btnDecline.onclick = (e) => { e.stopPropagation(); openDeclineModal(req); };
+            actions.appendChild(btnDecline);
+        }
+    } else if (req.status === "budget_approved") {
+        const btnOrder = document.createElement("button");
+        btnOrder.className = "btn btn-sm btn-primary fw-semibold";
+        btnOrder.innerHTML = `<i class="bi bi-bag-check me-1"></i> Place Order`;
+        btnOrder.onclick = (e) => { e.stopPropagation(); openPlaceOrderModal(req); };
+        actions.appendChild(btnOrder);
+    } else if (req.status === "ordered") {
+        const btnArrive = document.createElement("button");
+        btnArrive.className = "btn btn-sm btn-primary fw-semibold";
+        btnArrive.innerHTML = `<i class="bi bi-truck me-1"></i> Mark Arrived`;
+        btnArrive.onclick = (e) => { e.stopPropagation(); openArriveModal(req); };
+        actions.appendChild(btnArrive);
+    } else if (req.status === "arrived") {
+        const btnIssueNow = document.createElement("button");
+        btnIssueNow.className = "btn btn-sm btn-success fw-semibold";
+        btnIssueNow.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Issue to Maintenance`;
+        btnIssueNow.onclick = (e) => { e.stopPropagation(); openIssueModal(req); };
+        actions.appendChild(btnIssueNow);
+    } else if (req.status === "budget_rejected") {
+        const btnReEsc = document.createElement("button");
+        btnReEsc.className = "btn btn-sm btn-outline-primary fw-semibold";
+        btnReEsc.innerHTML = `<i class="bi bi-arrow-repeat me-1"></i> Resubmit Budget`;
+        btnReEsc.onclick = (e) => { e.stopPropagation(); openEscalateModal(req); };
+        actions.appendChild(btnReEsc);
+    }
+    return actions;
+}
+
+function appendRequestMetaExtras(container, req) {
+    if (req.spare_part_name) {
+        const stockLine = document.createElement("div");
+        stockLine.className = "text-muted mt-1 small";
+        stockLine.textContent = `Catalog Part: ${req.spare_part_name} (In Stock: ${req.spare_part_stock ?? 0})`;
+        container.appendChild(stockLine);
+    }
+    if (req.budget_request) {
+        const br = req.budget_request;
+        const brLine = document.createElement("div");
+        brLine.className = "mt-2 p-2 bg-white rounded border small";
+        brLine.textContent = `${br.budget_code} · ${br.department_name} · Est: ${fmtCurrency(br.estimated_cost)}${br.approved_amount !== null && br.approved_amount !== undefined ? ` · Approved: ${fmtCurrency(br.approved_amount)}` : ""}${br.order_reference ? ` · Order Ref: ${br.order_reference}` : ""}${br.budget_remarks ? ` · Note: ${br.budget_remarks}` : ""}`;
+        container.appendChild(brLine);
+    } else if (req.status === "supply_rejected" && req.supply_remarks) {
+        const declLine = document.createElement("div");
+        declLine.className = "mt-2 p-2 bg-danger-subtle text-danger-emphasis rounded border border-danger-subtle small";
+        declLine.textContent = `Supply Note: ${req.supply_remarks}`;
+        container.appendChild(declLine);
+    }
+}
+
+function renderSingleRequestCard(req) {
+    const st = REQ_STATUS_META[req.status] || { label: req.status, cls: "text-bg-secondary" };
+    const wr = WARRANTY_META[req.warranty_status] || WARRANTY_META.none;
+    const card = document.createElement("div");
+    card.className = "border rounded-3 p-3 bg-white";
+    card.style.cursor = "pointer";
+    card.title = "Click to inspect full ticket, reporter, and request details";
+    card.addEventListener("click", () => openRequestDetailModal(req));
+
+    const top = document.createElement("div");
+    top.className = "d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2";
+    const leftTop = document.createElement("div");
+    leftTop.className = "d-flex flex-wrap align-items-center gap-2";
+    const codeSpan = document.createElement("strong");
+    codeSpan.className = "text-primary";
+    codeSpan.textContent = req.is_direct_request
+        ? `${req.request_code} · Direct Stock`
+        : `${req.request_code} · ${req.ticket_code}`;
+    const badge = document.createElement("span");
+    badge.className = `badge rounded-pill ${st.cls}`;
+    badge.textContent = st.label;
+    const typeBadge = document.createElement("span");
+    typeBadge.className = "badge rounded-pill text-bg-light border";
+    typeBadge.textContent = req.request_type === "asset_replacement"
+        ? (req.is_direct_request ? "Campus Asset" : "Asset Replacement")
+        : "Spare Part";
+    leftTop.append(codeSpan, badge, typeBadge);
+    if (req.is_direct_request) {
+        const dirBadge = document.createElement("span");
+        dirBadge.className = "badge rounded-pill text-bg-light border text-primary";
+        dirBadge.textContent = "Supply Stock Request";
+        leftTop.appendChild(dirBadge);
+    }
+    if (req.asset_tag) {
+        const wBadge = document.createElement("span");
+        wBadge.className = `badge rounded-pill ${wr.cls}`;
+        wBadge.textContent = `${req.asset_tag}: ${wr.label}`;
+        leftTop.appendChild(wBadge);
+    }
+
+    top.append(leftTop, buildSupplyActionButtons(req));
+
+    const body = document.createElement("div");
+    body.className = "small text-dark";
+    const itemLine = document.createElement("div");
+    itemLine.className = "fw-semibold";
+    itemLine.textContent = req.is_direct_request
+        ? `${req.quantity}x ${req.item_name} — ${req.department_name || "Supply Office Stockroom"}`
+        : `${req.quantity}x ${req.item_name} — ${req.ticket_asset} (${req.ticket_building} · ${req.ticket_room})`;
+    const justLine = document.createElement("div");
+    justLine.className = "text-muted mt-1";
+    const reporterText = req.reporter_name ? ` · Reporter: ${req.reporter_name}` : "";
+    justLine.textContent = req.is_direct_request
+        ? `Direct Supply Request by ${req.requester_name} — ${req.justification}`
+        : `Requested by ${req.requester_name}${reporterText} — ${req.justification}`;
+    body.append(itemLine, justLine);
+    appendRequestMetaExtras(body, req);
+
+    card.append(top, body);
+    return card;
+}
+
+function renderGroupedTicketCard(items) {
+    const first = items[0];
+    const card = document.createElement("div");
+    card.className = "border rounded-3 p-3 bg-white";
+
+    const header = document.createElement("div");
+    header.className = "mb-2";
+    const titleRow = document.createElement("div");
+    titleRow.className = "d-flex flex-wrap align-items-center gap-2";
+
+    const ticketStrong = document.createElement("strong");
+    ticketStrong.className = "text-primary";
+    ticketStrong.textContent = first.ticket_code;
+
+    const countBadge = document.createElement("span");
+    countBadge.className = "badge rounded-pill text-bg-light border text-dark";
+    countBadge.textContent = `${items.length} Items Requested`;
+
+    const locSpan = document.createElement("span");
+    locSpan.className = "small fw-semibold text-dark";
+    locSpan.textContent = `${first.ticket_asset} (${first.ticket_building} · ${first.ticket_room})`;
+
+    titleRow.append(ticketStrong, countBadge, locSpan);
+
+    const uniqueJustifications = [...new Set(items.map((r) => (r.justification || "").trim()).filter(Boolean))];
+    const sharedJustification = uniqueJustifications.length === 1 ? uniqueJustifications[0] : null;
+    const subRow = document.createElement("div");
+    subRow.className = "small text-muted mt-1";
+    const reporterText = first.reporter_name ? ` · Reporter: ${first.reporter_name}` : "";
+    subRow.textContent = sharedJustification
+        ? `Requested by ${first.requester_name}${reporterText} — ${sharedJustification}`
+        : `Requested by ${first.requester_name}${reporterText}`;
+
+    header.append(titleRow, subRow);
+
+    const rowsWrap = document.createElement("div");
+    rowsWrap.className = "vstack gap-2";
+
+    items.forEach((req) => {
+        const st = REQ_STATUS_META[req.status] || { label: req.status, cls: "text-bg-secondary" };
+        const wr = WARRANTY_META[req.warranty_status] || WARRANTY_META.none;
+        const row = document.createElement("div");
+        row.className = "p-2 px-3 bg-light rounded-3 border";
+        row.style.cursor = "pointer";
+        row.title = "Click to inspect full item and ticket details";
+        row.addEventListener("click", () => openRequestDetailModal(req));
+
+        const rowTop = document.createElement("div");
+        rowTop.className = "d-flex flex-wrap align-items-center justify-content-between gap-2";
+
+        const left = document.createElement("div");
+        left.className = "d-flex flex-wrap align-items-center gap-2 small";
+
+        const itemStrong = document.createElement("strong");
+        itemStrong.className = "text-dark";
+        itemStrong.textContent = `${req.quantity}x ${req.item_name}`;
+
+        const prCode = document.createElement("span");
+        prCode.className = "text-muted fw-semibold";
+        prCode.textContent = req.request_code;
+
+        const badge = document.createElement("span");
+        badge.className = `badge rounded-pill ${st.cls}`;
+        badge.textContent = st.label;
+
+        const typeBadge = document.createElement("span");
+        typeBadge.className = "badge rounded-pill text-bg-white border text-secondary";
+        typeBadge.textContent = req.request_type === "asset_replacement" ? "Asset Replacement" : "Spare Part";
+
+        left.append(itemStrong, prCode, badge, typeBadge);
+        if (req.asset_tag) {
+            const wBadge = document.createElement("span");
+            wBadge.className = `badge rounded-pill ${wr.cls}`;
+            wBadge.textContent = `${req.asset_tag}: ${wr.label}`;
+            left.appendChild(wBadge);
+        }
+
+        rowTop.append(left, buildSupplyActionButtons(req));
+        row.appendChild(rowTop);
+
+        if (!sharedJustification && req.justification) {
+            const note = document.createElement("div");
+            note.className = "small text-muted mt-1";
+            note.textContent = req.justification;
+            row.appendChild(note);
+        }
+        appendRequestMetaExtras(row, req);
+        rowsWrap.appendChild(row);
+    });
+
+    card.append(header, rowsWrap);
+    return card;
 }
 
 function renderRequests() {
@@ -502,129 +789,24 @@ function renderRequests() {
         return;
     }
 
+    const groups = [];
+    const ticketGroupMap = new Map();
     visibleRequests.forEach((req) => {
-        const st = REQ_STATUS_META[req.status] || { label: req.status, cls: "text-bg-secondary" };
-        const wr = WARRANTY_META[req.warranty_status] || WARRANTY_META.none;
-        const card = document.createElement("div");
-        card.className = "border rounded-3 p-3 bg-white";
-        card.style.cursor = "pointer";
-        card.title = "Click to inspect full ticket, reporter, and request details";
-        card.addEventListener("click", () => openRequestDetailModal(req));
-
-        const top = document.createElement("div");
-        top.className = "d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2";
-        const leftTop = document.createElement("div");
-        leftTop.className = "d-flex flex-wrap align-items-center gap-2";
-        const codeSpan = document.createElement("strong");
-        codeSpan.className = "text-primary";
-        codeSpan.textContent = req.is_direct_request
-            ? `${req.request_code} · Direct Stock`
-            : `${req.request_code} · ${req.ticket_code}`;
-        const badge = document.createElement("span");
-        badge.className = `badge rounded-pill ${st.cls}`;
-        badge.textContent = st.label;
-        const typeBadge = document.createElement("span");
-        typeBadge.className = "badge rounded-pill text-bg-light border";
-        typeBadge.textContent = req.request_type === "asset_replacement"
-            ? (req.is_direct_request ? "Campus Asset" : "Asset Replacement")
-            : "Spare Part";
-        leftTop.append(codeSpan, badge, typeBadge);
-        if (req.is_direct_request) {
-            const dirBadge = document.createElement("span");
-            dirBadge.className = "badge rounded-pill text-bg-light border text-primary";
-            dirBadge.textContent = "Supply Stock Request";
-            leftTop.appendChild(dirBadge);
-        }
-        if (req.asset_tag) {
-            const wBadge = document.createElement("span");
-            wBadge.className = `badge rounded-pill ${wr.cls}`;
-            wBadge.textContent = `${req.asset_tag}: ${wr.label}`;
-            leftTop.appendChild(wBadge);
-        }
-
-        const actions = document.createElement("div");
-        actions.className = "d-flex flex-wrap gap-2";
-        if (req.status === "pending_supply") {
-            const btnIssue = document.createElement("button");
-            btnIssue.className = "btn btn-sm btn-success fw-semibold";
-            btnIssue.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Issue from Stock`;
-            btnIssue.onclick = (e) => { e.stopPropagation(); openIssueModal(req); };
-            const btnBudget = document.createElement("button");
-            btnBudget.className = "btn btn-sm btn-outline-primary fw-semibold";
-            btnBudget.innerHTML = `<i class="bi bi-cash-coin me-1"></i> Request Budget`;
-            btnBudget.onclick = (e) => { e.stopPropagation(); openEscalateModal(req); };
-            actions.append(btnIssue, btnBudget);
-            if (!req.is_direct_request) {
-                const btnDecline = document.createElement("button");
-                btnDecline.className = "btn btn-sm btn-outline-danger fw-semibold";
-                btnDecline.innerHTML = `<i class="bi bi-x-circle me-1"></i> Decline`;
-                btnDecline.onclick = (e) => { e.stopPropagation(); openDeclineModal(req); };
-                actions.appendChild(btnDecline);
+        if (!req.is_direct_request && req.ticket_id) {
+            let grp = ticketGroupMap.get(req.ticket_id);
+            if (!grp) {
+                grp = [];
+                ticketGroupMap.set(req.ticket_id, grp);
+                groups.push(grp);
             }
-        } else if (req.status === "budget_approved") {
-            const btnOrder = document.createElement("button");
-            btnOrder.className = "btn btn-sm btn-primary fw-semibold";
-            btnOrder.innerHTML = `<i class="bi bi-bag-check me-1"></i> Place Order`;
-            btnOrder.onclick = (e) => { e.stopPropagation(); openPlaceOrderModal(req); };
-            actions.appendChild(btnOrder);
-        } else if (req.status === "ordered") {
-            const btnArrive = document.createElement("button");
-            btnArrive.className = "btn btn-sm btn-primary fw-semibold";
-            btnArrive.innerHTML = `<i class="bi bi-truck me-1"></i> Mark Arrived`;
-            btnArrive.onclick = (e) => { e.stopPropagation(); openArriveModal(req); };
-            actions.appendChild(btnArrive);
-        } else if (req.status === "arrived") {
-            const btnIssueNow = document.createElement("button");
-            btnIssueNow.className = "btn btn-sm btn-success fw-semibold";
-            btnIssueNow.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Issue to Maintenance`;
-            btnIssueNow.onclick = (e) => { e.stopPropagation(); openIssueModal(req); };
-            actions.appendChild(btnIssueNow);
-        } else if (req.status === "budget_rejected") {
-            const btnReEsc = document.createElement("button");
-            btnReEsc.className = "btn btn-sm btn-outline-primary fw-semibold";
-            btnReEsc.innerHTML = `<i class="bi bi-arrow-repeat me-1"></i> Resubmit Budget`;
-            btnReEsc.onclick = (e) => { e.stopPropagation(); openEscalateModal(req); };
-            actions.appendChild(btnReEsc);
+            grp.push(req);
+        } else {
+            groups.push([req]);
         }
+    });
 
-        top.append(leftTop, actions);
-
-        const body = document.createElement("div");
-        body.className = "small text-dark";
-        const itemLine = document.createElement("div");
-        itemLine.className = "fw-semibold";
-        itemLine.textContent = req.is_direct_request
-            ? `${req.quantity}x ${req.item_name} — ${req.department_name || "Supply Office Stockroom"}`
-            : `${req.quantity}x ${req.item_name} — ${req.ticket_asset} (${req.ticket_building} · ${req.ticket_room})`;
-        const justLine = document.createElement("div");
-        justLine.className = "text-muted mt-1";
-        const reporterText = req.reporter_name ? ` · Reporter: ${req.reporter_name}` : "";
-        justLine.textContent = req.is_direct_request
-            ? `Direct Supply Request by ${req.requester_name} — ${req.justification}`
-            : `Requested by ${req.requester_name}${reporterText} — ${req.justification}`;
-        body.append(itemLine, justLine);
-
-        if (req.spare_part_name) {
-            const stockLine = document.createElement("div");
-            stockLine.className = "text-muted mt-1";
-            stockLine.textContent = `Catalog Part: ${req.spare_part_name} (In Stock: ${req.spare_part_stock ?? 0})`;
-            body.appendChild(stockLine);
-        }
-        if (req.budget_request) {
-            const br = req.budget_request;
-            const brLine = document.createElement("div");
-            brLine.className = "mt-2 p-2 bg-light rounded border small";
-            brLine.textContent = `${br.budget_code} · ${br.department_name} · Est: ${fmtCurrency(br.estimated_cost)}${br.approved_amount !== null && br.approved_amount !== undefined ? ` · Approved: ${fmtCurrency(br.approved_amount)}` : ""}${br.order_reference ? ` · Order Ref: ${br.order_reference}` : ""}${br.budget_remarks ? ` · Note: ${br.budget_remarks}` : ""}`;
-            body.appendChild(brLine);
-        } else if (req.status === "supply_rejected" && req.supply_remarks) {
-            const declLine = document.createElement("div");
-            declLine.className = "mt-2 p-2 bg-danger-subtle text-danger-emphasis rounded border border-danger-subtle small";
-            declLine.textContent = `Supply Note: ${req.supply_remarks}`;
-            body.appendChild(declLine);
-        }
-
-        card.append(top, body);
-        listEl.appendChild(card);
+    groups.forEach((grp) => {
+        listEl.appendChild(grp.length > 1 ? renderGroupedTicketCard(grp) : renderSingleRequestCard(grp[0]));
     });
 }
 
@@ -1424,6 +1606,8 @@ function openAssetModal(asset = null) {
     document.getElementById("assetNameInput").value = asset?.name || "";
     document.getElementById("assetBrandInput").value = asset?.brand || "";
     if (asset?.category_id) document.getElementById("assetCatSelect").value = String(asset.category_id);
+    populateAssetBuildingSelect(asset?.building || "");
+    document.getElementById("assetRoomInput").value = asset?.room || "";
     document.getElementById("assetSerialInput").value = asset?.serial_number || "";
     document.getElementById("assetSupplierInput").value = asset?.supplier || "";
     document.getElementById("assetSupplierContactInput").value = asset?.supplier_contact || "";
@@ -1805,10 +1989,6 @@ function initHandlers() {
                 showArriveError("arriveBrandInput", "Brand is required.");
                 return;
             }
-            if (!warrantyDate) {
-                showArriveError("arriveWarrantyInput", "Warranty expiration date is required.");
-                return;
-            }
             if (seller.length < 2) {
                 showArriveError("arriveSellerInput", "Seller / supplier name must be at least 2 characters.");
                 return;
@@ -1831,7 +2011,7 @@ function initHandlers() {
                 arrivePayload.brand = brand;
                 arrivePayload.supplier = seller;
                 arrivePayload.supplier_contact = contact;
-                arrivePayload.warranty_expires_at = warrantyDate;
+                arrivePayload.warranty_expires_at = warrantyDate || null;
             }
             const updated = await supplyService.markArrived(state.session.accessToken, state.activeRequest.id, arrivePayload);
             bootstrap.Modal.getOrCreateInstance(document.getElementById("arriveModal")).hide();
@@ -1982,6 +2162,8 @@ function initHandlers() {
         }
     });
 
+    document.getElementById("assetBuildingSelect")?.addEventListener("change", syncAssetRoomSuggestions);
+
     document.getElementById("assetForm")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         const btn = document.getElementById("btnSaveAsset");
@@ -1991,6 +2173,8 @@ function initHandlers() {
                 name: document.getElementById("assetNameInput").value.trim(),
                 brand: document.getElementById("assetBrandInput").value.trim() || null,
                 category_id: Number(document.getElementById("assetCatSelect").value),
+                building: document.getElementById("assetBuildingSelect").value.trim() || null,
+                room: document.getElementById("assetRoomInput").value.trim() || null,
                 serial_number: document.getElementById("assetSerialInput").value.trim() || null,
                 supplier: document.getElementById("assetSupplierInput").value.trim() || null,
                 supplier_contact: document.getElementById("assetSupplierContactInput").value.trim() || null,
@@ -2120,14 +2304,14 @@ function initHandlers() {
         await authService.logout(state.session.accessToken, "supply_office");
         clearPortalSession("supply_office");
         broadcastPortalLogout("supply_office", "logout");
-        window.location.href = "login.html";
+        window.location.href = "../users/login.html";
     };
     document.getElementById("navLogout")?.addEventListener("click", handleLogout);
     document.getElementById("mobileLogoutBtn")?.addEventListener("click", handleLogout);
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-    const session = requirePortalSession("supply_office", "login.html");
+    const session = requirePortalSession("supply_office", "../users/login.html");
     if (!session) return;
     state.session = session;
 
@@ -2163,7 +2347,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             }).catch((err) => {
                 if (err?.code === "SESSION_EXPIRED") return;
                 if (err?.status === 401 || err?.status === 403) {
-                    expirePortalSession("supply_office", { broadcast: true, loginPath: "login.html" });
+                    expirePortalSession("supply_office", { broadcast: true, loginPath: "../users/login.html" });
                 }
             })
         );

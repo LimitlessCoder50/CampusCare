@@ -11,9 +11,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/tokens.css?v=20261123l">
-    <link rel="stylesheet" href="../css/auth.css?v=20261123l">
-    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261201e">
-    <link rel="stylesheet" href="../css/user-dashboard.css?v=20261123l">
+    <link rel="stylesheet" href="../css/auth.css?v=20261202n">
+    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261202d">
+    <link rel="stylesheet" href="../css/user-dashboard.css?v=20261202i">
 </head>
 
 <body class="dashboard-body user-dashboard-page">
@@ -181,20 +181,33 @@
                                     <small class="rp-error" id="rpAssetErr"></small>
                                 </label>
 
-                                <label class="rp-field">
+                                <div class="rp-field">
                                     <span>Building <span class="rp-req">*</span></span>
-                                    <input type="text" id="rpBuilding" minlength="3" maxlength="150"
-                                        placeholder="e.g., IT Building" autocomplete="off">
+                                    <div class="rp-dropdown" id="rpBuildingDropdown">
+                                        <input type="text" id="rpBuilding" maxlength="150"
+                                            placeholder="Type or select a campus building..." autocomplete="off">
+                                        <div class="rp-select-menu" id="rpBuildingMenu" role="listbox" hidden></div>
+                                    </div>
                                     <small class="rp-error" id="rpBuildingErr"></small>
-                                </label>
+                                </div>
 
-                                <label class="rp-field">
-                                    <span>Room <span class="rp-req">*</span></span>
-                                    <input type="text" id="rpRoom" minlength="3" maxlength="150"
-                                        placeholder="e.g., Room 201" autocomplete="off">
+                                <div class="rp-field">
+                                    <span>Room / Area <span class="rp-req">*</span></span>
+                                    <div class="rp-dropdown" id="rpRoomDropdown">
+                                        <input type="text" id="rpRoom" minlength="3" maxlength="150"
+                                            placeholder="e.g., Room 201, 2nd Floor Hallway, Main Entrance" autocomplete="off">
+                                        <div class="rp-select-menu" id="rpRoomMenu" role="listbox" hidden></div>
+                                    </div>
                                     <small class="rp-error" id="rpRoomErr"></small>
-                                </label>
+                                </div>
                             </div>
+
+                            <label class="rp-field" id="rpRegisteredAssetWrap" hidden>
+                                <span>Affected Registered Asset <em>(Optional)</em></span>
+                                <select id="rpRegisteredAsset">
+                                    <option value="">— Select a registered asset in this location (optional) —</option>
+                                </select>
+                            </label>
 
                             <!-- Duplicate Ticket Awareness Banner -->
                             <div class="duplicate-alert-box" id="duplicateAlertBox" hidden>
@@ -538,7 +551,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script type="module" src="../js/pages/user-dashboard.page.js?v=20261124c"></script>
+    <script type="module" src="../js/pages/user-dashboard.page.js?v=20261202n"></script>
 </body>
 
 </html>

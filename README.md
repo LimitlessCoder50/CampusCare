@@ -112,10 +112,7 @@ python3 -m http.server 5500 --bind 127.0.0.1
 *(Or serve the `Frontend/` directory with VS Code Live Server on port `5500`.)*
 
 Open any portal using `127.0.0.1` so Google OAuth matches your Supabase Redirect URL:
-- **Student / Faculty Portal:** `http://127.0.0.1:5500/` (redirects to `/users/login.html`)
-- **Maintenance Personnel Portal:** `http://127.0.0.1:5500/maintenance/login.html`
-- **Supply Office Portal:** `http://127.0.0.1:5500/supply-office/login.html`
-- **Budget Office Portal:** `http://127.0.0.1:5500/budget-office/login.html`
+- **Unified Portal (Students/Faculty, Maintenance, Supply & Budget Staff):** `http://127.0.0.1:5500/` (redirects to `/users/login.html` and routes automatically by role)
 - **Administrator Portal:** `http://127.0.0.1:5500/admin/login.html`
 
 > **Onboarding Supply & Budget Office Staff:** Just like Maintenance personnel, Supply Office and Budget Office accounts do not have public self-registration. Sign in to the **Administrator Portal** (`http://127.0.0.1:5500/admin/login.html`), open **Users → Invite Staff**, select `Supply Office` or `Budget Office`, and enter the staff email. Open the activation link sent to their email (or printed in the backend terminal when `EMAIL_PROVIDER=console`) to set their password at `/supply-office/setup-password.html` or `/budget-office/setup-password.html`.
@@ -140,8 +137,8 @@ For local testing without creating extra Gmail accounts, seed these two temporar
 
 | Portal | Login URL | Email | Temporary Password |
 |---|---|---|---|
-| **Supply Office** | `http://127.0.0.1:5500/supply-office/login.html` | `supply.test@evsu.edu.ph` | `SupplyTest@2026` |
-| **Budget Office** | `http://127.0.0.1:5500/budget-office/login.html` | `budget.test@evsu.edu.ph` | `BudgetTest@2026` |
+| **Supply Office** | `http://127.0.0.1:5500/users/login.html` | `supply.test@evsu.edu.ph` | `SupplyTest@2026` |
+| **Budget Office** | `http://127.0.0.1:5500/users/login.html` | `budget.test@evsu.edu.ph` | `BudgetTest@2026` |
 
 ### Quick Supabase Setup
 

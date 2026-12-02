@@ -2,13 +2,14 @@
  * CampusCare V1 — Student / Faculty Login & Registration Page Controller
  */
 
-import { ApiError } from "../core/http.js";
+import { ApiError } from "../core/http.js?v=20261202c";
 import {
     clearPortalSession,
     getPortalSession,
+    portalDashboardPath,
     savePortalSession,
     updatePortalProfile,
-} from "../core/session.js";
+} from "../core/session.js?v=20261202c";
 import {
     clearFieldErrorsOnInput,
     hideFeedback,
@@ -18,13 +19,13 @@ import {
     showFeedback,
     showToast,
     setupOtpBoxes,
-} from "../core/ui.js";
-import { authService } from "../services/auth.service.js";
+} from "../core/ui.js?v=20261202n";
+import { authService } from "../services/auth.service.js?v=20261202c";
 import {
     checkExistingSessionRedirect,
     initForgotPasswordModal,
     initStandardLoginForm,
-} from "./login-shared.js";
+} from "./login-shared.js?v=20261202c";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -114,8 +115,9 @@ async function handleGoogleOAuthCallbackIfPresent() {
     showFeedback("userFeedback", "Completing Google sign-in…", "info");
     try {
         const res = await authService.syncGoogleSession({ accessToken, refreshToken });
+        const resolvedRole = res.role || "user";
         savePortalSession({
-            role: "user",
+            role: resolvedRole,
             accessToken: res.access_token,
             refreshToken: res.refresh_token,
             expiresIn: res.expires_in,
@@ -124,10 +126,10 @@ async function handleGoogleOAuthCallbackIfPresent() {
         });
         hideFeedback("userFeedback");
 
-        if (res.requires_school_id) {
+        if (resolvedRole === "user" && res.requires_school_id) {
             openSchoolIdModal(res);
         } else {
-            window.location.href = "dashboard.html";
+            window.location.href = portalDashboardPath(resolvedRole);
         }
     } catch (err) {
         showFeedback("userFeedback", err.message || "Google sign-in could not be completed.", "error");
@@ -358,9 +360,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (handledOAuth) return;
 
     const existing = getPortalSession("user");
-    if (existing && (!existing.profile?.profile_completed || !existing.profile?.school_id)) {
+    if (
+        existing
+        && existing.profile?.role === "user"
+        && (!existing.profile?.profile_completed || !existing.profile?.school_id)
+    ) {
         openSchoolIdModal(existing);
         return;
+    }
+
+    // Clear stale ?needs_school_id=1 query param if no incomplete reporter session exists
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.has("needs_school_id")) {
+        urlParams.delete("needs_school_id");
+        const cleanQs = urlParams.toString();
+        window.history.replaceState(
+            null,
+            "",
+            `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ""}${window.location.hash || ""}`
+        );
     }
 
     checkExistingSessionRedirect("user", "dashboard.html");

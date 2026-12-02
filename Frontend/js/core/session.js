@@ -28,6 +28,20 @@ function activityKey(role) {
 }
 
 export function portalLoginPath(role) {
+    if (role === "admin") {
+        if (typeof window !== "undefined" && (window.location.pathname || "").includes("/admin/")) {
+            return "login.html";
+        }
+        return "../admin/login.html";
+    }
+    // Unified login page for Reporters, Maintenance, Supply, and Budget staff
+    if (typeof window !== "undefined" && (window.location.pathname || "").includes("/users/")) {
+        return "login.html";
+    }
+    return "../users/login.html";
+}
+
+export function portalDashboardPath(role) {
     const dirMap = {
         user: "users",
         maintenance: "maintenance",
@@ -36,13 +50,10 @@ export function portalLoginPath(role) {
         admin: "admin",
     };
     const dir = dirMap[role] || "users";
-    if (typeof window !== "undefined") {
-        const path = window.location.pathname || "";
-        if (path.includes(`/${dir}/`)) {
-            return "login.html";
-        }
+    if (typeof window !== "undefined" && (window.location.pathname || "").includes(`/${dir}/`)) {
+        return "dashboard.html";
     }
-    return `/${dir}/login.html`;
+    return `../${dir}/dashboard.html`;
 }
 
 export function decodeJwtExp(accessToken) {
@@ -146,7 +157,17 @@ function _readRawSession(role) {
     if (!raw) return null;
     try {
         const parsed = JSON.parse(raw);
-        if (!parsed?.accessToken || parsed?.role !== role) {
+        if (
+            !parsed?.accessToken
+            || parsed?.role !== role
+            || (parsed.profile?.role && parsed.profile.role !== role)
+        ) {
+            try {
+                sessionStorage.removeItem(key);
+                localStorage.removeItem(key);
+            } catch (_) {
+                /* ignore */
+            }
             return null;
         }
         return parsed;
@@ -393,16 +414,17 @@ function _bindPortalLifecycleOnce(role, loginPath) {
     }, 30000);
 }
 
-export function requirePortalSession(expectedRole, loginPath = "login.html") {
+export function requirePortalSession(expectedRole, loginPath = null) {
+    const targetLogin = loginPath || portalLoginPath(expectedRole);
     const session = getPortalSession(expectedRole);
     if (!session) {
         clearPortalSession(expectedRole);
-        window.location.replace(loginPath);
+        window.location.replace(targetLogin);
         return null;
     }
 
     if (isPortalInactive(expectedRole)) {
-        expirePortalSession(expectedRole, { broadcast: true, loginPath });
+        expirePortalSession(expectedRole, { broadcast: true, loginPath: targetLogin });
         return null;
     }
 
@@ -410,11 +432,11 @@ export function requirePortalSession(expectedRole, loginPath = "login.html") {
         expectedRole === "user" &&
         (!session.profile?.profile_completed || !session.profile?.school_id)
     ) {
-        window.location.replace(`${loginPath}?needs_school_id=1`);
+        window.location.replace(`${targetLogin}?needs_school_id=1`);
         return null;
     }
 
     touchPortalActivity(expectedRole);
-    _bindPortalLifecycleOnce(expectedRole, loginPath);
+    _bindPortalLifecycleOnce(expectedRole, targetLogin);
     return session;
 }

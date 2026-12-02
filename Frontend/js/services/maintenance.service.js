@@ -2,7 +2,7 @@
  * CampusCare V1 — Maintenance Portal Service Layer
  */
 
-import { apiRequest } from "../core/http.js";
+import { apiRequest } from "../core/http.js?v=20261202c";
 
 export const maintenanceService = {
     async getQueue(token, { scope = "all", status = null, search = null } = {}) {
@@ -62,6 +62,14 @@ export const maintenanceService = {
 
     async createPartsRequest(token, ticketId, payload) {
         return apiRequest(`/maintenance/tickets/${ticketId}/parts-requests`, {
+            method: "POST",
+            token,
+            body: payload,
+        });
+    },
+
+    async createPartsRequestsBatch(token, ticketId, payload) {
+        return apiRequest(`/maintenance/tickets/${ticketId}/parts-requests/batch`, {
             method: "POST",
             token,
             body: payload,

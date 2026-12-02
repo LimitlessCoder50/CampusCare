@@ -8,7 +8,7 @@ import {
     expirePortalSession,
     requirePortalSession,
     updatePortalProfile,
-} from "../core/session.js";
+} from "../core/session.js?v=20261202c";
 import {
     emitLiveSync,
     formatDisplayName,
@@ -21,9 +21,9 @@ import {
     setButtonLoading,
     showFeedback,
     showToast,
-} from "../core/ui.js?v=20261201e";
-import { adminService } from "../services/admin.service.js";
-import { authService } from "../services/auth.service.js";
+} from "../core/ui.js?v=20261202n";
+import { adminService } from "../services/admin.service.js?v=20261202p";
+import { authService } from "../services/auth.service.js?v=20261202c";
 
 const STATUS_LABELS = {
     pending: "Pending",
@@ -49,6 +49,12 @@ const state = {
     editingOffice: null,
     editingCatId: null,
     editingDeptId: null,
+    editingBuildingId: null,
+    editingRoomId: null,
+    roomParentBuildingId: null,
+    roomParentBuildingName: "",
+    pendingRooms: [],
+    roomExistingKeys: new Set(),
     logTab: "notifications",
     charts: {
         status: null,
@@ -257,6 +263,7 @@ function switchView(viewId) {
     if (viewId === "viewCategories") {
         loadCategories();
         loadDepartments();
+        loadBuildings();
     }
     if (viewId === "viewLogs") loadLogs();
 }
@@ -370,16 +377,23 @@ function renderCharts(data) {
     }
 }
 
+function setChartSkeletonsVisible(visible) {
+    document.querySelectorAll("#viewOverview .chart-skeleton").forEach((el) => {
+        el.hidden = !visible;
+    });
+}
+
 async function loadAnalytics({ silent = false } = {}) {
     if (!silent) {
         renderStatSkeletons([
             "kpiTotalTickets",
-            "kpiOpenTickets",
-            "kpiResolvedTickets",
-            "kpiAvgRating",
-            "kpiActiveTechs",
-            "kpiNotifSuccess",
+            "kpiPendingTickets",
+            "kpiCompletedTickets",
+            "kpiTotalUsers",
+            "kpiTotalMaintenance",
+            "kpiSmsSent",
         ]);
+        setChartSkeletonsVisible(true);
     }
     try {
         const res = await adminService.getAnalytics(state.session.accessToken);
@@ -401,8 +415,10 @@ async function loadAnalytics({ silent = false } = {}) {
         document.getElementById("kpiEmailFallback").textContent = String(k.email_fallback_count || 0);
         document.getElementById("kpiNotifFailed").textContent = String(k.failed_notifications_count || 0);
 
+        setChartSkeletonsVisible(false);
         renderCharts(res);
     } catch (err) {
+        setChartSkeletonsVisible(false);
         showToast(err.message || "Unable to load analytics.", "error");
     }
 }
@@ -568,6 +584,298 @@ function openDepartmentModal(dept = null) {
     document.getElementById("deptActiveWrap").hidden = !dept;
     document.getElementById("deptActiveCheck").checked = dept ? Boolean(dept.is_active) : true;
     bootstrap.Modal.getOrCreateInstance(document.getElementById("departmentModal")).show();
+}
+
+async function loadBuildings({ silent = false } = {}) {
+    const tbody = document.getElementById("adminBuildingsBody");
+    if (!tbody) return;
+    if (!silent) renderTableSkeleton(tbody, { rows: 4, cols: 5 });
+    try {
+        const buildings = await adminService.listBuildings(state.session.accessToken);
+        tbody.innerHTML = "";
+        if (!buildings.length) {
+            renderEmptyRow(tbody, 5, "No campus buildings configured yet.");
+            return;
+        }
+        buildings.forEach((bldg) => {
+            const tr = document.createElement("tr");
+
+            const tdCode = document.createElement("td");
+            tdCode.className = "fw-bold";
+            tdCode.textContent = bldg.code || "—";
+
+            const tdName = document.createElement("td");
+            tdName.className = "fw-semibold";
+            tdName.textContent = bldg.name;
+
+            const tdRooms = document.createElement("td");
+            const roomsWrap = document.createElement("div");
+            roomsWrap.className = "d-flex flex-wrap align-items-center gap-1";
+            (bldg.rooms || []).forEach((room) => {
+                const chip = document.createElement("span");
+                chip.className = room.is_active
+                    ? "badge rounded-pill text-bg-light border text-dark d-inline-flex align-items-center gap-1"
+                    : "badge rounded-pill text-bg-light border text-muted text-decoration-line-through d-inline-flex align-items-center gap-1";
+                const lbl = document.createElement("span");
+                lbl.style.cursor = "pointer";
+                lbl.title = "Click to edit room";
+                lbl.textContent = room.name;
+                lbl.addEventListener("click", () => openRoomModal(bldg, room));
+
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "btn-close";
+                delBtn.style.fontSize = "0.55rem";
+                delBtn.title = "Delete room";
+                delBtn.setAttribute("aria-label", `Delete ${room.name}`);
+                delBtn.addEventListener("click", async (ev) => {
+                    ev.stopPropagation();
+                    if (!window.confirm(`Delete room "${room.name}" from ${bldg.name}?`)) return;
+                    try {
+                        await adminService.deleteRoom(state.session.accessToken, room.id);
+                        showToast(`Room "${room.name}" deleted.`, "success");
+                        emitLiveSync("locations");
+                        await loadBuildings();
+                    } catch (err) {
+                        showToast(err.message || "Failed to delete room.", "error");
+                    }
+                });
+                chip.append(lbl, delBtn);
+                roomsWrap.appendChild(chip);
+            });
+            const addRoomBtn = document.createElement("button");
+            addRoomBtn.type = "button";
+            addRoomBtn.className = "btn-table-act";
+            addRoomBtn.textContent = "+ Rooms";
+            addRoomBtn.title = "Add one or multiple rooms";
+            addRoomBtn.addEventListener("click", () => openRoomModal(bldg, null));
+            roomsWrap.appendChild(addRoomBtn);
+            tdRooms.appendChild(roomsWrap);
+
+            const tdStatus = document.createElement("td");
+            tdStatus.appendChild(
+                makePill(
+                    bldg.is_active ? "Active" : "Inactive",
+                    bldg.is_active ? "status-active-acct" : "status-inactive-acct"
+                )
+            );
+
+            const tdAct = document.createElement("td");
+            tdAct.className = "text-end text-nowrap";
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "btn-table-act me-1";
+            editBtn.textContent = "Edit";
+            editBtn.addEventListener("click", () => openBuildingModal(bldg));
+
+            const delBldgBtn = document.createElement("button");
+            delBldgBtn.type = "button";
+            delBldgBtn.className = "btn-table-act text-danger";
+            delBldgBtn.textContent = "Delete";
+            delBldgBtn.addEventListener("click", async () => {
+                if (!window.confirm(`Delete building "${bldg.name}" and all its rooms?`)) return;
+                try {
+                    await adminService.deleteBuilding(state.session.accessToken, bldg.id);
+                    showToast(`Building "${bldg.name}" deleted.`, "success");
+                    emitLiveSync("locations");
+                    await loadBuildings();
+                } catch (err) {
+                    showToast(err.message || "Failed to delete building.", "error");
+                }
+            });
+            tdAct.append(editBtn, delBldgBtn);
+
+            tr.append(tdCode, tdName, tdRooms, tdStatus, tdAct);
+            tbody.appendChild(tr);
+        });
+    } catch (err) {
+        renderEmptyRow(tbody, 5, err.message || "Failed to load buildings.");
+    }
+}
+
+function openBuildingModal(bldg = null) {
+    state.editingBuildingId = bldg ? bldg.id : null;
+    hideFeedback("buildingFeedback");
+    document.getElementById("buildingModalTitle").textContent = bldg
+        ? `Edit Building (${bldg.name})`
+        : "Add Campus Building";
+    document.getElementById("buildingNameInput").value = bldg ? bldg.name : "";
+    document.getElementById("buildingCodeInput").value = bldg?.code || "";
+    document.getElementById("buildingActiveWrap").hidden = !bldg;
+    document.getElementById("buildingActiveCheck").checked = bldg ? Boolean(bldg.is_active) : true;
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("buildingModal")).show();
+}
+
+const ROOM_ACRONYMS = new Set([
+    "IT", "CR", "AVR", "HR", "ICT", "CS", "CE", "EE", "ME", "PE",
+    "EVSU", "AC", "PC", "HVAC", "NSTP", "ROTC", "OSAS", "MIS", "DRRM", "TVET", "VIP",
+]);
+const ROOM_SMALL_WORDS = new Set(["of", "and", "in", "at", "on", "to", "for", "the"]);
+
+function formatRoomPart(part, isFirst) {
+    if (!part) return "";
+    const ordMatch = /^(\d+)(st|nd|rd|th)$/i.exec(part);
+    if (ordMatch) return `${ordMatch[1]}${ordMatch[2].toLowerCase()}`;
+    const alnumMatch = /^(\d+)([A-Za-z]+)$/.exec(part);
+    if (alnumMatch) return `${alnumMatch[1]}${alnumMatch[2].toUpperCase()}`;
+    const upper = part.toUpperCase();
+    if (ROOM_ACRONYMS.has(upper)) return upper;
+    if (!isFirst && ROOM_SMALL_WORDS.has(part.toLowerCase())) return part.toLowerCase();
+    if (part.length === 1 && /^[A-Za-z]$/.test(part)) return upper;
+    return part[0].toUpperCase() + part.slice(1).toLowerCase();
+}
+
+function normalizeRoomName(raw) {
+    let text = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!text) return "";
+    text = text.replace(/^(?:rm\.?|room)(?=\s*\d)/i, "Room ");
+    text = text.replace(/([A-Za-z])(\d)/g, "$1 $2");
+    text = text.replace(/\s*-\s*/g, "-");
+    text = text.replace(/\s+/g, " ").trim();
+    return text
+        .split(" ")
+        .map((token, idx) =>
+            token.includes("-")
+                ? token
+                      .split("-")
+                      .map((sp, j) => formatRoomPart(sp, idx === 0 && j === 0))
+                      .join("-")
+                : formatRoomPart(token, idx === 0)
+        )
+        .join(" ");
+}
+
+function parseRoomInputList(raw) {
+    return String(raw || "")
+        .split(/[\n,;]+/)
+        .map((s) => normalizeRoomName(s))
+        .filter(Boolean);
+}
+
+function getRoomSubmitLabel() {
+    if (state.editingRoomId) return "Save Room";
+    const typed = parseRoomInputList(document.getElementById("roomQuickInput")?.value || "");
+    const pendingKeys = new Set(state.pendingRooms.map((n) => n.toLowerCase()));
+    let extraCount = 0;
+    typed.forEach((n) => {
+        const k = n.toLowerCase();
+        if (!pendingKeys.has(k) && !state.roomExistingKeys.has(k)) {
+            pendingKeys.add(k);
+            extraCount += 1;
+        }
+    });
+    const total = state.pendingRooms.length + extraCount;
+    return total > 1 ? `Add ${total} Rooms` : "Add Room";
+}
+
+function renderPendingRoomQueue(skippedExisting = []) {
+    const wrap = document.getElementById("roomQueueWrap");
+    const chipsEl = document.getElementById("roomQueueChips");
+    const countEl = document.getElementById("roomQueueCount");
+    const hintEl = document.getElementById("roomDuplicateHint");
+    const submitBtn = document.getElementById("btnSaveRoom");
+
+    if (countEl) countEl.textContent = String(state.pendingRooms.length);
+    if (wrap) wrap.hidden = state.pendingRooms.length === 0;
+    if (chipsEl) {
+        chipsEl.innerHTML = "";
+        state.pendingRooms.forEach((name, idx) => {
+            const chip = document.createElement("span");
+            chip.className = "badge rounded-pill text-bg-light border text-dark d-inline-flex align-items-center gap-1 py-1 px-2";
+            const txt = document.createElement("span");
+            txt.textContent = name;
+            const rmBtn = document.createElement("button");
+            rmBtn.type = "button";
+            rmBtn.className = "btn-close";
+            rmBtn.style.fontSize = "0.52rem";
+            rmBtn.setAttribute("aria-label", `Remove ${name}`);
+            rmBtn.addEventListener("click", () => {
+                state.pendingRooms.splice(idx, 1);
+                renderPendingRoomQueue();
+            });
+            chip.append(txt, rmBtn);
+            chipsEl.appendChild(chip);
+        });
+    }
+    if (hintEl) {
+        if (skippedExisting.length) {
+            hintEl.textContent = `Already exists in this building (skipped): ${skippedExisting.slice(0, 5).join(", ")}${skippedExisting.length > 5 ? ` +${skippedExisting.length - 5} more` : ""}`;
+            hintEl.hidden = false;
+        } else {
+            hintEl.textContent = "";
+            hintEl.hidden = true;
+        }
+    }
+    if (submitBtn && !state.editingRoomId) {
+        submitBtn.textContent = getRoomSubmitLabel();
+    }
+}
+
+function queueRoomNames(rawList) {
+    hideFeedback("roomFeedback");
+    const existingQueued = new Set(state.pendingRooms.map((n) => n.toLowerCase()));
+    const skippedExisting = [];
+    for (const raw of rawList) {
+        const clean = normalizeRoomName(raw);
+        if (!clean) continue;
+        if (clean.length > 120) {
+            showFeedback("roomFeedback", `"${clean.slice(0, 30)}…" exceeds 120 characters.`, "error");
+            continue;
+        }
+        const key = clean.toLowerCase();
+        if (state.roomExistingKeys.has(key)) {
+            skippedExisting.push(clean);
+            continue;
+        }
+        if (existingQueued.has(key)) continue;
+        if (state.pendingRooms.length >= 100) {
+            showFeedback("roomFeedback", "Maximum of 100 rooms can be added at once.", "error");
+            break;
+        }
+        existingQueued.add(key);
+        state.pendingRooms.push(clean);
+    }
+    renderPendingRoomQueue(skippedExisting);
+}
+
+function openRoomModal(bldg, room = null) {
+    state.roomParentBuildingId = bldg.id;
+    state.roomParentBuildingName = bldg.name;
+    state.editingRoomId = room ? room.id : null;
+    state.pendingRooms = [];
+    state.roomExistingKeys = new Set((bldg.rooms || []).map((r) => String(r.name || "").trim().toLowerCase()));
+    hideFeedback("roomFeedback");
+
+    document.getElementById("roomModalTitle").textContent = room ? `Edit Room (${room.name})` : "Add Rooms";
+    document.getElementById("roomBuildingLabel").textContent = bldg.name;
+
+    const addFields = document.getElementById("roomAddFields");
+    const editFields = document.getElementById("roomEditFields");
+    if (addFields) addFields.hidden = Boolean(room);
+    if (editFields) editFields.hidden = !room;
+
+    if (room) {
+        document.getElementById("roomNameInput").value = room.name || "";
+        document.getElementById("roomActiveCheck").checked = Boolean(room.is_active);
+        document.getElementById("btnSaveRoom").textContent = "Save Room";
+    } else {
+        document.getElementById("roomQuickInput").value = "";
+        renderPendingRoomQueue();
+    }
+
+    const modalEl = document.getElementById("roomModal");
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modalEl.addEventListener(
+        "shown.bs.modal",
+        () => {
+            const focusTarget = room
+                ? document.getElementById("roomNameInput")
+                : document.getElementById("roomQuickInput");
+            focusTarget?.focus();
+        },
+        { once: true }
+    );
+    modal.show();
 }
 
 // ── 3. All Tickets & Manual Override ────────────────────────────────────────
@@ -1536,6 +1844,157 @@ function initHandlers() {
         }
     });
 
+    // Building create / edit modal
+    document.getElementById("btnOpenNewBuildingModal")?.addEventListener("click", () => openBuildingModal(null));
+    document.getElementById("buildingForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideFeedback("buildingFeedback");
+        const name = document.getElementById("buildingNameInput").value.trim();
+        const code = document.getElementById("buildingCodeInput").value.trim().toUpperCase() || null;
+        if (name.length < 2) {
+            showFeedback("buildingFeedback", "Building name is required (min 2 chars).", "error");
+            return;
+        }
+        const btn = document.getElementById("btnSaveBuilding");
+        setButtonLoading(btn, true, "Save Building");
+        try {
+            if (state.editingBuildingId) {
+                await adminService.updateBuilding(state.session.accessToken, state.editingBuildingId, {
+                    name,
+                    code,
+                    is_active: document.getElementById("buildingActiveCheck").checked,
+                });
+                showToast("Building updated.", "success");
+            } else {
+                await adminService.createBuilding(state.session.accessToken, { name, code });
+                showToast("Building added.", "success");
+            }
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("buildingModal")).hide();
+            emitLiveSync("locations");
+            await loadBuildings();
+        } catch (err) {
+            showFeedback("buildingFeedback", err.message || "Failed to save building.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Save Building");
+        }
+    });
+
+    // Room create (single + bulk) / edit modal
+    const roomQuickInput = document.getElementById("roomQuickInput");
+    const commitQuickInput = () => {
+        const items = parseRoomInputList(roomQuickInput?.value || "");
+        if (!items.length) return;
+        queueRoomNames(items);
+        if (roomQuickInput) {
+            roomQuickInput.value = "";
+            roomQuickInput.focus();
+        }
+        const submitBtn = document.getElementById("btnSaveRoom");
+        if (submitBtn && !state.editingRoomId) submitBtn.textContent = getRoomSubmitLabel();
+    };
+
+    document.getElementById("btnQueueRoom")?.addEventListener("click", commitQuickInput);
+
+    roomQuickInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            const hasTyped = Boolean(roomQuickInput.value.trim());
+            if (hasTyped) {
+                e.preventDefault();
+                commitQuickInput();
+            } else if (!state.pendingRooms.length) {
+                e.preventDefault();
+            }
+        } else if (e.key === ",") {
+            e.preventDefault();
+            commitQuickInput();
+        }
+    });
+
+    roomQuickInput?.addEventListener("paste", (e) => {
+        const pasted = e.clipboardData?.getData("text") || "";
+        if (/[\n,;]/.test(pasted)) {
+            e.preventDefault();
+            const combined = `${roomQuickInput.value} ${pasted}`;
+            queueRoomNames(parseRoomInputList(combined));
+            roomQuickInput.value = "";
+        }
+    });
+
+    roomQuickInput?.addEventListener("input", () => {
+        const submitBtn = document.getElementById("btnSaveRoom");
+        if (submitBtn && !state.editingRoomId) submitBtn.textContent = getRoomSubmitLabel();
+    });
+
+    document.getElementById("btnClearRoomQueue")?.addEventListener("click", () => {
+        state.pendingRooms = [];
+        renderPendingRoomQueue();
+        roomQuickInput?.focus();
+    });
+
+    document.getElementById("roomForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideFeedback("roomFeedback");
+        const btn = document.getElementById("btnSaveRoom");
+        const defaultLabel = getRoomSubmitLabel();
+
+        if (state.editingRoomId) {
+            const name = normalizeRoomName(document.getElementById("roomNameInput").value);
+            if (!name) {
+                showFeedback("roomFeedback", "Room name is required.", "error");
+                return;
+            }
+            document.getElementById("roomNameInput").value = name;
+            setButtonLoading(btn, true, defaultLabel);
+            try {
+                await adminService.updateRoom(state.session.accessToken, state.editingRoomId, {
+                    name,
+                    is_active: document.getElementById("roomActiveCheck").checked,
+                });
+                showToast("Room updated.", "success");
+                bootstrap.Modal.getOrCreateInstance(document.getElementById("roomModal")).hide();
+                emitLiveSync("locations");
+                await loadBuildings();
+            } catch (err) {
+                showFeedback("roomFeedback", err.message || "Failed to update room.", "error");
+            } finally {
+                setButtonLoading(btn, false, defaultLabel);
+            }
+            return;
+        }
+
+        // Add mode: merge queued rooms with anything still typed in the quick input
+        const unqueued = parseRoomInputList(roomQuickInput?.value || "");
+        if (unqueued.length) {
+            queueRoomNames(unqueued);
+            if (roomQuickInput) roomQuickInput.value = "";
+        }
+        if (!state.pendingRooms.length) {
+            showFeedback("roomFeedback", "Enter at least one new room name.", "error");
+            return;
+        }
+
+        setButtonLoading(btn, true, defaultLabel);
+        try {
+            const res = await adminService.createRoomsBulk(state.session.accessToken, {
+                building_id: state.roomParentBuildingId,
+                names: [...state.pendingRooms],
+            });
+            const createdCount = res?.created?.length ?? state.pendingRooms.length;
+            const skippedCount = res?.skipped?.length ?? 0;
+            const msg = skippedCount
+                ? `Added ${createdCount} room${createdCount === 1 ? "" : "s"} (${skippedCount} existing skipped).`
+                : `Added ${createdCount} room${createdCount === 1 ? "" : "s"} to ${state.roomParentBuildingName}.`;
+            showToast(msg, "success");
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("roomModal")).hide();
+            emitLiveSync("locations");
+            await loadBuildings();
+        } catch (err) {
+            showFeedback("roomFeedback", err.message || "Failed to add rooms.", "error");
+        } finally {
+            setButtonLoading(btn, false, getRoomSubmitLabel());
+        }
+    });
+
     // Logs sub-tabs & filters
     document.querySelectorAll(".log-tab-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -1563,6 +2022,43 @@ function initHandlers() {
             showFeedback("profilePasswordFeedback", err.message || "Failed to send reset link.", "error");
         } finally {
             setButtonLoading(this, false, "Send Reset Link to Gmail");
+        }
+    });
+
+    // Profile -> Local Android SMS Gateway Test
+    document.getElementById("adminTestSmsForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideFeedback("profileSmsTestFeedback");
+        const phoneInput = document.getElementById("adminTestSmsPhone");
+        const msgInput = document.getElementById("adminTestSmsMessage");
+        const phone = (phoneInput?.value || "").trim();
+        const message = (msgInput?.value || "").trim() || null;
+
+        if (!phone) {
+            showFeedback("profileSmsTestFeedback", "Please enter a Philippine mobile number to test.", "error");
+            phoneInput?.focus();
+            return;
+        }
+
+        const btn = document.getElementById("btnSendTestSms");
+        setButtonLoading(btn, true, "Send Test SMS");
+        try {
+            const res = await adminService.sendTestSms(state.session.accessToken, {
+                phone_number: phone,
+                message,
+            });
+            const detail = res.detail || (res.success ? "Test SMS sent." : "Test SMS did not send.");
+            if (res.success) {
+                showFeedback("profileSmsTestFeedback", detail, "success");
+                showToast(detail, "success");
+            } else {
+                showFeedback("profileSmsTestFeedback", detail, "error");
+                showToast(detail, "error");
+            }
+        } catch (err) {
+            showFeedback("profileSmsTestFeedback", err.message || "Failed to send test SMS.", "error");
+        } finally {
+            setButtonLoading(btn, false, "Send Test SMS");
         }
     });
 
@@ -1608,6 +2104,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         else if (state.activeView === "viewCategories") {
             loadCategories({ silent: true });
             loadDepartments({ silent: true });
+            loadBuildings({ silent: true });
         }
         else if (state.activeView === "viewLogs") loadLogs({ silent: true });
     };

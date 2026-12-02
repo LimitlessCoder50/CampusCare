@@ -4,7 +4,7 @@
  */
 
 import { getPublicConfig } from "../core/config.js";
-import { apiRequest } from "../core/http.js";
+import { apiRequest } from "../core/http.js?v=20261202c";
 
 export const authService = {
     async login({ email, password, portalRole, rememberMe }) {

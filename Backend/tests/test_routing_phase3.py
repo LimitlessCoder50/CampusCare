@@ -263,6 +263,7 @@ def _build_env(*, sms_override=None):
         supabase_anon_key="anon-test",
         supabase_service_role_key="service-test",
         sms_provider="mock",
+        sms_gateway_enabled=False,
     )
     fake_db = Phase3FakeSupabaseGateway()
     fake_email = Phase3FakeEmailProvider()

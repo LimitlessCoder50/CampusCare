@@ -11,9 +11,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/tokens.css?v=20261125a">
-    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261201e">
-    <link rel="stylesheet" href="../css/auth.css?v=20261125a">
-    <link rel="stylesheet" href="../css/admin-dashboard.css?v=20261125a">
+    <link rel="stylesheet" href="../css/dashboard-base.css?v=20261202d">
+    <link rel="stylesheet" href="../css/auth.css?v=20261202n">
+    <link rel="stylesheet" href="../css/admin-dashboard.css?v=20261202m">
 </head>
 
 <body class="dashboard-body theme-admin">
@@ -117,33 +117,33 @@
                     <div class="admin-kpi-grid">
                         <div class="admin-kpi-card">
                             <span class="stat-card-title">Total Tickets</span>
-                            <div class="stat-card-number" id="kpiTotalTickets">0</div>
-                            <div class="kpi-subnote"><span id="kpiOpenTickets">0</span> currently open</div>
+                            <div class="stat-card-number" id="kpiTotalTickets"><span class="cc-skeleton cc-skeleton-stat" aria-hidden="true"></span></div>
+                            <div class="kpi-subnote"><span id="kpiOpenTickets">—</span> currently open</div>
                         </div>
                         <div class="admin-kpi-card amber">
                             <span class="stat-card-title">Pending Queue</span>
-                            <div class="stat-card-number" id="kpiPendingTickets">0</div>
-                            <div class="kpi-subnote"><span id="kpiInProgressTickets">0</span> in progress · <span id="kpiOnHoldTickets">0</span> on hold</div>
+                            <div class="stat-card-number" id="kpiPendingTickets"><span class="cc-skeleton cc-skeleton-stat" aria-hidden="true"></span></div>
+                            <div class="kpi-subnote"><span id="kpiInProgressTickets">—</span> in progress · <span id="kpiOnHoldTickets">—</span> on hold</div>
                         </div>
                         <div class="admin-kpi-card green">
                             <span class="stat-card-title">Resolved / Closed</span>
-                            <div class="stat-card-number" id="kpiCompletedTickets">0</div>
+                            <div class="stat-card-number" id="kpiCompletedTickets"><span class="cc-skeleton cc-skeleton-stat" aria-hidden="true"></span></div>
                             <div class="kpi-subnote">Avg resolution: <strong id="kpiAvgResolution">—</strong></div>
                         </div>
                         <div class="admin-kpi-card gold">
                             <span class="stat-card-title">Registered Reporters</span>
-                            <div class="stat-card-number" id="kpiTotalUsers">0</div>
+                            <div class="stat-card-number" id="kpiTotalUsers"><span class="cc-skeleton cc-skeleton-stat" aria-hidden="true"></span></div>
                             <div class="kpi-subnote">Students &amp; Faculty accounts</div>
                         </div>
                         <div class="admin-kpi-card blue">
                             <span class="stat-card-title">Maintenance Staff</span>
-                            <div class="stat-card-number" id="kpiTotalMaintenance">0</div>
-                            <div class="kpi-subnote"><span id="kpiAvailMaintenance">0</span> active &amp; On Duty</div>
+                            <div class="stat-card-number" id="kpiTotalMaintenance"><span class="cc-skeleton cc-skeleton-stat" aria-hidden="true"></span></div>
+                            <div class="kpi-subnote"><span id="kpiAvailMaintenance">—</span> active &amp; On Duty</div>
                         </div>
                         <div class="admin-kpi-card slate">
                             <span class="stat-card-title">Alert Dispatch</span>
-                            <div class="stat-card-number" id="kpiSmsSent">0</div>
-                            <div class="kpi-subnote"><span id="kpiEmailFallback">0</span> Gmail failover · <span id="kpiNotifFailed">0</span> failed</div>
+                            <div class="stat-card-number" id="kpiSmsSent"><span class="cc-skeleton cc-skeleton-stat" aria-hidden="true"></span></div>
+                            <div class="kpi-subnote"><span id="kpiEmailFallback">—</span> Gmail failover · <span id="kpiNotifFailed">—</span> failed</div>
                         </div>
                     </div>
 
@@ -151,22 +151,63 @@
                         <div class="chart-card">
                             <div class="chart-card-title">Tickets by Status</div>
                             <div class="chart-card-sub">Current distribution across lifecycle stages</div>
-                            <div class="chart-canvas-wrap"><canvas id="chartByStatus"></canvas></div>
+                            <div class="chart-canvas-wrap">
+                                <div class="chart-skeleton d-flex flex-column align-items-center justify-content-center gap-3" aria-hidden="true">
+                                    <span class="cc-skeleton cc-skeleton-circle" style="width:140px;height:140px;"></span>
+                                    <div class="d-flex gap-2">
+                                        <span class="cc-skeleton cc-skeleton-pill" style="width:58px;height:11px;"></span>
+                                        <span class="cc-skeleton cc-skeleton-pill" style="width:68px;height:11px;"></span>
+                                        <span class="cc-skeleton cc-skeleton-pill" style="width:54px;height:11px;"></span>
+                                    </div>
+                                </div>
+                                <canvas id="chartByStatus"></canvas>
+                            </div>
                         </div>
                         <div class="chart-card">
                             <div class="chart-card-title">Tickets by Category</div>
                             <div class="chart-card-sub">Demand volume by maintenance specialization</div>
-                            <div class="chart-canvas-wrap"><canvas id="chartByCategory"></canvas></div>
+                            <div class="chart-canvas-wrap">
+                                <div class="chart-skeleton d-flex align-items-end justify-content-around gap-2 px-3 pb-3 pt-4" aria-hidden="true">
+                                    <span class="cc-skeleton" style="width:14%;height:55%;"></span>
+                                    <span class="cc-skeleton" style="width:14%;height:82%;"></span>
+                                    <span class="cc-skeleton" style="width:14%;height:42%;"></span>
+                                    <span class="cc-skeleton" style="width:14%;height:70%;"></span>
+                                    <span class="cc-skeleton" style="width:14%;height:34%;"></span>
+                                </div>
+                                <canvas id="chartByCategory"></canvas>
+                            </div>
                         </div>
                         <div class="chart-card">
                             <div class="chart-card-title">Top Reported Buildings</div>
                             <div class="chart-card-sub">Hotspot campus facilities (up to 8)</div>
-                            <div class="chart-canvas-wrap"><canvas id="chartByBuilding"></canvas></div>
+                            <div class="chart-canvas-wrap">
+                                <div class="chart-skeleton d-flex flex-column justify-content-around py-3 px-2" aria-hidden="true">
+                                    <span class="cc-skeleton" style="width:86%;height:18px;"></span>
+                                    <span class="cc-skeleton" style="width:68%;height:18px;"></span>
+                                    <span class="cc-skeleton" style="width:54%;height:18px;"></span>
+                                    <span class="cc-skeleton" style="width:40%;height:18px;"></span>
+                                    <span class="cc-skeleton" style="width:28%;height:18px;"></span>
+                                </div>
+                                <canvas id="chartByBuilding"></canvas>
+                            </div>
                         </div>
                         <div class="chart-card">
                             <div class="chart-card-title">Monthly Ticket Volume</div>
                             <div class="chart-card-sub">Reports filed over the last 6 months</div>
-                            <div class="chart-canvas-wrap"><canvas id="chartMonthlyTrend"></canvas></div>
+                            <div class="chart-canvas-wrap">
+                                <div class="chart-skeleton d-flex flex-column justify-content-between py-2 px-2" aria-hidden="true">
+                                    <span class="cc-skeleton w-100" style="height:78%;border-radius:10px;"></span>
+                                    <div class="d-flex justify-content-between gap-2">
+                                        <span class="cc-skeleton" style="width:12%;height:10px;"></span>
+                                        <span class="cc-skeleton" style="width:12%;height:10px;"></span>
+                                        <span class="cc-skeleton" style="width:12%;height:10px;"></span>
+                                        <span class="cc-skeleton" style="width:12%;height:10px;"></span>
+                                        <span class="cc-skeleton" style="width:12%;height:10px;"></span>
+                                        <span class="cc-skeleton" style="width:12%;height:10px;"></span>
+                                    </div>
+                                </div>
+                                <canvas id="chartMonthlyTrend"></canvas>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -386,7 +427,7 @@
                         </button>
                     </div>
 
-                    <div class="dash-card p-3">
+                    <div class="dash-card p-3 mb-4">
                         <div class="admin-table-wrap">
                             <table class="admin-table">
                                 <thead>
@@ -398,6 +439,33 @@
                                     </tr>
                                 </thead>
                                 <tbody id="adminDepartmentsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="dash-header-row flex-wrap mt-4">
+                        <div>
+                            <h2 class="h5 fw-bold mb-1">Campus Buildings &amp; Rooms</h2>
+                            <p class="dash-heading-sub mb-0">Standardized campus locations used by Reporters and Supply Office asset registration</p>
+                        </div>
+                        <button type="button" class="btn-dash-primary" id="btnOpenNewBuildingModal">
+                            <i class="bi bi-plus-lg"></i> Add Building
+                        </button>
+                    </div>
+
+                    <div class="dash-card p-3">
+                        <div class="admin-table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Code</th>
+                                        <th>Building Name</th>
+                                        <th>Rooms</th>
+                                        <th>Status</th>
+                                        <th class="text-end">Manage</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminBuildingsBody"></tbody>
                             </table>
                         </div>
                     </div>
@@ -534,6 +602,30 @@
                         <button type="button" id="btnRequestPasswordReset" class="btn-dash-primary">
                             <i class="bi bi-envelope-fill"></i> Send Reset Link to Gmail
                         </button>
+
+                        <hr class="my-4">
+                        <h3 class="h6 fw-bold mb-2">Test Local Android SMS Gateway</h3>
+                        <p class="text-muted small mb-3">
+                            Send a test text message to verify your local Android SMS Gateway connection and SIM delivery.
+                        </p>
+                        <div id="profileSmsTestFeedback" class="feedback-box"></div>
+                        <form id="adminTestSmsForm" novalidate>
+                            <div class="row g-2 mb-3">
+                                <div class="col-md-5">
+                                    <label class="form-label small fw-semibold" for="adminTestSmsPhone">Test Mobile Number *</label>
+                                    <input type="tel" class="form-control form-control-sm" id="adminTestSmsPhone"
+                                        maxlength="30" placeholder="e.g., 09171234567 or +639171234567" autocomplete="off" required>
+                                </div>
+                                <div class="col-md-7">
+                                    <label class="form-label small fw-semibold" for="adminTestSmsMessage">Test Message (Optional · max 160 chars)</label>
+                                    <input type="text" class="form-control form-control-sm" id="adminTestSmsMessage"
+                                        maxlength="160" placeholder="Leave blank for default CampusCare test SMS">
+                                </div>
+                            </div>
+                            <button type="submit" id="btnSendTestSms" class="btn-dash-primary">
+                                <i class="bi bi-chat-dots-fill"></i> Send Test SMS
+                            </button>
+                        </form>
                     </div>
                 </section>
 
@@ -791,9 +883,103 @@
         </div>
     </div>
 
+    <!-- Building Modal -->
+    <div class="modal fade" id="buildingModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 16px;">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="buildingModalTitle">Add Campus Building</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="buildingForm" novalidate>
+                    <div class="modal-body">
+                        <div id="buildingFeedback" class="feedback-box"></div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="buildingNameInput">Building Name *</label>
+                            <input type="text" class="form-control" id="buildingNameInput" maxlength="120" placeholder="e.g., IT Building" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="buildingCodeInput">Short Code (Optional)</label>
+                            <input type="text" class="form-control text-uppercase" id="buildingCodeInput" maxlength="20" placeholder="e.g., IT">
+                        </div>
+                        <div class="form-check form-switch" id="buildingActiveWrap" hidden>
+                            <input class="form-check-input" type="checkbox" id="buildingActiveCheck" checked>
+                            <label class="form-check-label small fw-semibold" for="buildingActiveCheck">Active Building</label>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn-dash-primary" id="btnSaveBuilding">Save Building</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Room Modal (Single Edit / Quick & Bulk Add) -->
+    <div class="modal fade" id="roomModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 16px;">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="roomModalTitle">Add Rooms</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="roomForm" novalidate>
+                    <div class="modal-body">
+                        <div id="roomFeedback" class="feedback-box"></div>
+                        <p class="small text-muted mb-3">Building: <strong class="text-dark" id="roomBuildingLabel">—</strong></p>
+
+                        <!-- Add Mode: Single + Bulk Queue -->
+                        <div id="roomAddFields">
+                            <div class="mb-3">
+                                <label class="form-label small fw-semibold" for="roomQuickInput">Room / Area Names</label>
+                                <div class="input-group">
+                                    <input type="text" class="form-control" id="roomQuickInput" maxlength="500"
+                                        placeholder="e.g., Room 202, Computer Lab 1" autocomplete="off">
+                                    <button type="button" class="btn btn-outline-secondary fw-semibold text-nowrap" id="btnQueueRoom">+ Add</button>
+                                </div>
+                                <div class="form-text">Press <kbd>Enter</kbd> or comma to add multiple rooms, or paste a list (one per line). Names are auto-formatted (e.g., <code>room201</code> &rarr; <code>Room 201</code>).</div>
+                            </div>
+
+                            <div id="roomQueueWrap" hidden>
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="small fw-semibold text-dark">
+                                        Rooms to add (<span id="roomQueueCount">0</span>)
+                                    </span>
+                                    <button type="button" class="btn btn-link btn-sm text-danger text-decoration-none p-0" id="btnClearRoomQueue">
+                                        Clear all
+                                    </button>
+                                </div>
+                                <div id="roomQueueChips" class="d-flex flex-wrap gap-1 p-2 border rounded-3 bg-white"
+                                    style="max-height: 150px; overflow-y: auto;"></div>
+                            </div>
+                            <div class="small text-warning-emphasis mt-2" id="roomDuplicateHint" hidden></div>
+                        </div>
+
+                        <!-- Edit Mode: Single Room Rename & Toggle -->
+                        <div id="roomEditFields" hidden>
+                            <div class="mb-3">
+                                <label class="form-label small fw-semibold" for="roomNameInput">Room / Area Name *</label>
+                                <input type="text" class="form-control" id="roomNameInput" maxlength="120" placeholder="e.g., Room 201, Computer Lab 1">
+                            </div>
+                            <div class="form-check form-switch" id="roomActiveWrap">
+                                <input class="form-check-input" type="checkbox" id="roomActiveCheck" checked>
+                                <label class="form-check-label small fw-semibold" for="roomActiveCheck">Active Room</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn-dash-primary" id="btnSaveRoom">Add Room</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-    <script type="module" src="../js/pages/admin-dashboard.page.js?v=20261126b"></script>
+    <script type="module" src="../js/pages/admin-dashboard.page.js?v=20261202p"></script>
 </body>
 
 </html>

@@ -71,9 +71,9 @@ _PORTAL_LABELS: dict[PortalRole, str] = {
 
 _PORTAL_LOGIN_PATHS: dict[PortalRole, str] = {
     "user": "/users/login.html",
-    "maintenance": "/maintenance/login.html",
-    "supply_office": "/supply-office/login.html",
-    "budget_office": "/budget-office/login.html",
+    "maintenance": "/users/login.html",
+    "supply_office": "/users/login.html",
+    "budget_office": "/users/login.html",
     "admin": "/admin/login.html",
 }
 
@@ -142,7 +142,74 @@ class AuthService:
             return await self._offices.get_by_email(role, email)
         return await self._admins.get_by_email(email)
 
-    async def build_actor_profile(self, role: PortalRole, row: dict[str, Any]) -> ActorProfileResponse:
+    @staticmethod
+    def _extract_avatar_url(auth_user: dict[str, Any] | None) -> str | None:
+        meta = (auth_user or {}).get("user_metadata") or {}
+        raw = meta.get("avatar_url") or meta.get("picture")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+        return None
+
+    async def _find_staff_actor(
+        self,
+        *,
+        user_id: str | None = None,
+        email: str | None = None,
+    ) -> tuple[PortalRole, dict[str, Any]] | None:
+        clean_email = email.strip().lower() if email else None
+        for role in ("maintenance", "supply_office", "budget_office"):
+            if user_id:
+                row = await self._get_actor_row_by_role(user_id, role)
+                if row:
+                    return role, row
+            if clean_email:
+                row = await self._get_actor_row_by_email(clean_email, role)
+                if row:
+                    return role, row
+        return None
+
+    async def _find_non_admin_actor(
+        self,
+        *,
+        user_id: str | None = None,
+        email: str | None = None,
+    ) -> tuple[PortalRole, dict[str, Any]] | None:
+        staff = await self._find_staff_actor(user_id=user_id, email=email)
+        if staff:
+            return staff
+        if user_id:
+            row = await self._users.get_by_id(user_id)
+            if row:
+                return "user", row
+        if email:
+            row = await self._users.get_by_email(email.strip().lower())
+            if row:
+                return "user", row
+        return None
+
+    async def _has_pending_staff_invitation(self, email: str) -> bool:
+        clean_email = email.strip().lower()
+        now = datetime.now(timezone.utc)
+        maint_inv = await self._maintenance.get_pending_invitation_by_email(clean_email)
+        if maint_inv:
+            if _parse_iso_dt(maint_inv["expires_at"]) > now:
+                return True
+            await self._maintenance.mark_invitation_expired(str(maint_inv["id"]))
+
+        office_inv = await self._offices.get_pending_invitation_by_email(clean_email)
+        if office_inv:
+            if _parse_iso_dt(office_inv["expires_at"]) > now:
+                return True
+            await self._offices.mark_invitation_expired(str(office_inv["id"]))
+        return False
+
+    async def build_actor_profile(
+        self,
+        role: PortalRole,
+        row: dict[str, Any],
+        *,
+        avatar_url: str | None = None,
+    ) -> ActorProfileResponse:
         if role == "user":
             return ActorProfileResponse(
                 id=str(row["id"]),
@@ -153,6 +220,7 @@ class AuthService:
                 last_name=row["last_name"],
                 school_id=row.get("school_id"),
                 profile_completed=bool(row.get("profile_completed")),
+                avatar_url=avatar_url,
                 is_active=bool(row.get("is_active", True)),
             )
         if role == "maintenance":
@@ -167,6 +235,7 @@ class AuthService:
                 last_name=row["last_name"],
                 department=row.get("department"),
                 phone_number=row.get("phone_number"),
+                avatar_url=avatar_url,
                 is_available=bool(row.get("is_available", True)),
                 specialties=specs,
                 is_active=bool(row.get("is_active", True)),
@@ -180,6 +249,7 @@ class AuthService:
                 middle_name=row.get("middle_name"),
                 last_name=row["last_name"],
                 phone_number=row.get("phone_number"),
+                avatar_url=avatar_url,
                 is_active=bool(row.get("is_active", True)),
             )
         return ActorProfileResponse(
@@ -189,21 +259,48 @@ class AuthService:
             first_name=row["first_name"],
             middle_name=row.get("middle_name"),
             last_name=row["last_name"],
+            avatar_url=avatar_url,
             is_active=bool(row.get("is_active", True)),
         )
 
-    # ── 1. Role-Isolated Portal Login ───────────────────────────────────────
+    # ── 1. Unified Non-Admin Login & Isolated Admin Login ───────────────────
 
     async def login(self, payload: PortalLoginRequest, *, ip_address: str | None = None) -> AuthSessionResponse:
         email = payload.email.strip().lower()
         auth_res = await self._db.sign_in_with_password(email, payload.password)
         auth_user = auth_res.get("user") or {}
         user_id = str(auth_user.get("id") or "")
+        avatar_url = self._extract_avatar_url(auth_user)
 
-        row = await self._get_actor_row_by_role(user_id, payload.portal_role)
-        if not row:
-            # Never disclose that an account belongs to another portal (e.g., Admin / Maintenance)
-            raise AuthenticationError("Incorrect email or password.")
+        resolved_role: PortalRole
+        row: dict[str, Any] | None = None
+
+        if payload.portal_role == "admin":
+            row = await self._admins.get_by_id(user_id)
+            if not row:
+                # Never disclose that an account belongs to another portal
+                raise AuthenticationError("Incorrect email or password.")
+            resolved_role = "admin"
+        elif payload.portal_role in ("maintenance", "supply_office", "budget_office"):
+            row = await self._get_actor_row_by_role(user_id, payload.portal_role)
+            if not row:
+                raise AuthenticationError("Incorrect email or password.")
+            resolved_role = payload.portal_role
+        else:
+            # Unified login page (users/login.html): strictly block admin accounts
+            if await self._admins.get_by_id(user_id) or await self._admins.get_by_email(email):
+                raise AuthenticationError("Incorrect email or password.")
+
+            matched = await self._find_non_admin_actor(user_id=user_id, email=email)
+            if not matched:
+                if await self._has_pending_staff_invitation(email):
+                    raise AuthorizationError(
+                        "Your staff invitation is still pending activation. "
+                        "Please complete your account setup using the invitation link sent to your email.",
+                        code="INVITE_PENDING",
+                    )
+                raise AuthenticationError("Incorrect email or password.")
+            resolved_role, row = matched
 
         if not row.get("is_active", True):
             raise AuthorizationError(
@@ -211,17 +308,17 @@ class AuthService:
                 code="ACCOUNT_DISABLED",
             )
 
-        profile = await self.build_actor_profile(payload.portal_role, row)
+        profile = await self.build_actor_profile(resolved_role, row, avatar_url=avatar_url)
         requires_school_id = (
-            payload.portal_role == "user"
+            resolved_role == "user"
             and (not profile.profile_completed or not profile.school_id)
         )
 
         await self._audit.record(
             actor_id=user_id,
-            actor_role=payload.portal_role,
-            action=f"{payload.portal_role.upper()}_LOGIN",
-            entity_type=payload.portal_role,
+            actor_role=resolved_role,
+            action=f"{resolved_role.upper()}_LOGIN",
+            entity_type=resolved_role,
             entity_id=user_id,
             metadata={"email": email},
             ip_address=ip_address,
@@ -231,7 +328,7 @@ class AuthService:
             access_token=auth_res["access_token"],
             refresh_token=auth_res.get("refresh_token"),
             expires_in=auth_res.get("expires_in"),
-            role=payload.portal_role,
+            role=resolved_role,
             requires_school_id=requires_school_id,
             profile=profile,
         )
@@ -449,19 +546,52 @@ class AuthService:
     ) -> AuthSessionResponse:
         auth_user = await self._db.get_user_from_token(payload.access_token)
         user_id = str(auth_user["id"])
-        raw_email = auth_user.get("email") or ""
+        raw_email = (auth_user.get("email") or "").strip()
         email = validate_email_domain(raw_email, self._settings.allowed_email_domain)
+        avatar_url = self._extract_avatar_url(auth_user)
 
-        # Ensure staff/admin emails cannot sign in via User Google OAuth without disclosing role
-        if (
-            await self._maintenance.get_by_id(user_id)
-            or await self._maintenance.get_by_email(email)
-            or await self._admins.get_by_id(user_id)
-            or await self._admins.get_by_email(email)
-        ):
+        # 1. Admin accounts remain strictly isolated to /admin/login.html
+        if await self._admins.get_by_id(user_id) or await self._admins.get_by_email(email):
             raise AuthenticationError("Incorrect email or password.")
 
-        user_row = await self._users.get_by_id(user_id)
+        # 2. Pre-registered staff (maintenance / supply_office / budget_office): route directly
+        #    without creating a duplicate public.users row
+        staff_match = await self._find_staff_actor(user_id=user_id, email=email)
+        if staff_match:
+            staff_role, staff_row = staff_match
+            if not staff_row.get("is_active", True):
+                raise AuthorizationError(
+                    "Your account has been deactivated. Please contact the system administrator.",
+                    code="ACCOUNT_DISABLED",
+                )
+            await self._audit.record(
+                actor_id=str(staff_row["id"]),
+                actor_role=staff_role,
+                action=f"{staff_role.upper()}_LOGIN_GOOGLE",
+                entity_type=staff_role,
+                entity_id=str(staff_row["id"]),
+                metadata={"email": email, "has_avatar": bool(avatar_url)},
+                ip_address=ip_address,
+            )
+            profile = await self.build_actor_profile(staff_role, staff_row, avatar_url=avatar_url)
+            return AuthSessionResponse(
+                access_token=payload.access_token,
+                refresh_token=payload.refresh_token,
+                role=staff_role,
+                requires_school_id=False,
+                profile=profile,
+            )
+
+        # 3. Block unactivated staff invitations so Google OAuth never spawns a duplicate reporter account
+        if await self._has_pending_staff_invitation(email):
+            raise AuthorizationError(
+                "Your staff invitation is still pending activation. "
+                "Please complete your account setup using the invitation link sent to your email.",
+                code="INVITE_PENDING",
+            )
+
+        # 4. Unknown / reporter emails are strictly handled as campus reporters (role="user")
+        user_row = await self._users.get_by_id(user_id) or await self._users.get_by_email(email)
         if not user_row:
             meta = auth_user.get("user_metadata") or {}
             first_name, middle_name, last_name = split_google_name(meta, email)
@@ -499,7 +629,7 @@ class AuthService:
                 ip_address=ip_address,
             )
 
-        profile = await self.build_actor_profile("user", user_row)
+        profile = await self.build_actor_profile("user", user_row, avatar_url=avatar_url)
         requires_school_id = not profile.profile_completed or not profile.school_id
 
         return AuthSessionResponse(
@@ -629,11 +759,21 @@ class AuthService:
             )
 
         email = str(payload.email).strip().lower()
-        row = await self._get_actor_row_by_email(email, payload.portal_role)
-        if row and row.get("is_active", True):
+        resolved_role: PortalRole | None = None
+        row: dict[str, Any] | None = None
+        if payload.portal_role in (None, "user"):
+            matched = await self._find_non_admin_actor(email=email)
+            if matched:
+                resolved_role, row = matched
+        else:
+            row = await self._get_actor_row_by_email(email, payload.portal_role)
+            if row:
+                resolved_role = payload.portal_role
+
+        if row and resolved_role and row.get("is_active", True):
             await self._issue_password_reset_link(
                 user_id=str(row["id"]),
-                role=payload.portal_role,
+                role=resolved_role,
                 email=email,
                 first_name=row["first_name"],
                 action_name="FORGOT_PASSWORD_REQUESTED",

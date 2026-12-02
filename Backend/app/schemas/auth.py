@@ -7,6 +7,8 @@ from app.schemas.common import (
     clean_optional_text,
     clean_required_text,
     format_display_name,
+    normalize_code_text,
+    normalize_title_text,
     validate_optional_ph_phone,
 )
 
@@ -31,6 +33,7 @@ class ActorProfileResponse(BaseModel):
     profile_completed: bool | None = None
     department: str | None = None
     phone_number: str | None = None
+    avatar_url: str | None = None
     is_available: bool | None = None
     specialties: list[CategoryBadge] = Field(default_factory=list)
     is_active: bool = True
@@ -56,7 +59,7 @@ class PortalLoginRequest(BaseModel):
 
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
-    portal_role: PortalRole
+    portal_role: PortalRole | None = None
     remember_me: bool = False
 
 
@@ -85,17 +88,18 @@ class RegisterInitRequest(BaseModel):
     @field_validator("first_name", "last_name")
     @classmethod
     def _clean_req_name(cls, value: str) -> str:
-        return clean_required_text(value, min_length=1, label="Name")
+        return normalize_title_text(clean_required_text(value, min_length=1, label="Name"))
 
     @field_validator("school_id")
     @classmethod
     def _clean_req_school_id(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="School ID")
+        return normalize_code_text(clean_required_text(value, min_length=2, label="School ID"))
 
     @field_validator("middle_name")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None
 
 
 class RegisterInitResponse(BaseModel):
@@ -143,7 +147,7 @@ class CompleteSchoolIdRequest(BaseModel):
     @field_validator("school_id")
     @classmethod
     def _clean_school_id(cls, value: str) -> str:
-        return clean_required_text(value, min_length=2, label="School ID")
+        return normalize_code_text(clean_required_text(value, min_length=2, label="School ID"))
 
 
 class UserNameUpdateRequest(BaseModel):
@@ -156,19 +160,20 @@ class UserNameUpdateRequest(BaseModel):
     @field_validator("first_name", "last_name")
     @classmethod
     def _clean_req_name(cls, value: str) -> str:
-        return clean_required_text(value, min_length=1, label="Name")
+        return normalize_title_text(clean_required_text(value, min_length=1, label="Name"))
 
     @field_validator("middle_name")
     @classmethod
     def _clean_opt_name(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None
 
 
 class ForgotPasswordRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     email: EmailStr
-    portal_role: PortalRole
+    portal_role: PortalRole | None = None
 
 
 class ResetPasswordVerifyResponse(BaseModel):
@@ -219,7 +224,7 @@ class MaintenanceActivateRequest(BaseModel):
     @field_validator("first_name", "last_name")
     @classmethod
     def _clean_req(cls, value: str) -> str:
-        return clean_required_text(value, min_length=1, label="Name")
+        return normalize_title_text(clean_required_text(value, min_length=1, label="Name"))
 
     @field_validator("phone_number")
     @classmethod
@@ -229,7 +234,8 @@ class MaintenanceActivateRequest(BaseModel):
     @field_validator("middle_name", "department")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None
 
 
 class OfficeInviteVerifyResponse(BaseModel):
@@ -251,7 +257,7 @@ class OfficeActivateRequest(BaseModel):
     @field_validator("first_name", "last_name")
     @classmethod
     def _clean_office_req(cls, value: str) -> str:
-        return clean_required_text(value, min_length=1, label="Name")
+        return normalize_title_text(clean_required_text(value, min_length=1, label="Name"))
 
     @field_validator("phone_number")
     @classmethod
@@ -261,4 +267,5 @@ class OfficeActivateRequest(BaseModel):
     @field_validator("middle_name")
     @classmethod
     def _clean_office_opt(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        cleaned = clean_optional_text(value)
+        return normalize_title_text(cleaned) if cleaned else None

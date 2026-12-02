@@ -14,7 +14,7 @@ from app.core.supabase import close_shared_clients, warmup_shared_client
 from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
 from app.routers.budget import router as budget_router
-from app.routers.categories import router as categories_router
+from app.routers.categories import locations_router, router as categories_router
 from app.routers.logs import router as logs_router
 from app.routers.maintenance import router as maintenance_router
 from app.routers.supply import router as supply_router
@@ -94,6 +94,8 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(categories_router, prefix="/api/v1")
+    app.include_router(locations_router, prefix="/api/v1")
+    app.include_router(locations_router, prefix="/api")
     app.include_router(tickets_router, prefix="/api/v1")
     app.include_router(maintenance_router, prefix="/api/v1")
     app.include_router(supply_router, prefix="/api/v1")

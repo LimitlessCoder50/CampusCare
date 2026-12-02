@@ -569,7 +569,7 @@ class BudgetService:
         supply_staff = await self._offices.list_active("supply_office")
         if not supply_staff:
             return
-        portal_url = f"{self._settings.frontend_base_url}/supply-office/login.html"
+        portal_url = f"{self._settings.frontend_base_url}/users/login.html"
         details: list[tuple[str, str]] = [
             ("Budget Code", budget_code),
             ("Item", f"{quantity}x {item_name}"),
@@ -622,7 +622,7 @@ class BudgetService:
                         ("Item", item_name),
                         ("Reason", reason),
                     ],
-                    portal_url=f"{self._settings.frontend_base_url}/supply-office/login.html",
+                    portal_url=f"{self._settings.frontend_base_url}/users/login.html",
                     button_label="Open Supply Office Portal",
                     accent_hex="#991B1B",
                 )
@@ -642,7 +642,7 @@ class BudgetService:
                             ("Item", item_name),
                             ("Reason", reason),
                         ],
-                        portal_url=f"{self._settings.frontend_base_url}/maintenance/login.html",
+                        portal_url=f"{self._settings.frontend_base_url}/users/login.html",
                         button_label="Open Maintenance Portal",
                         accent_hex="#1E6B37",
                     )
