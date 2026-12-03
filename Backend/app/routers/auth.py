@@ -12,6 +12,7 @@ from app.core.dependencies import (
     get_current_user,
     get_supabase_gateway,
     invalidate_actor_cache,
+    invalidate_actor_token,
 )
 from app.core.exceptions import AuthenticationError, RateLimitError
 from app.core.supabase import SupabaseGateway
@@ -234,6 +235,7 @@ async def logout(
     if authorization and authorization.lower().startswith("bearer "):
         raw_token = authorization[7:].strip()
         if raw_token:
+            invalidate_actor_token(raw_token)
             try:
                 await db.sign_out(raw_token)
             except Exception:
@@ -307,11 +309,13 @@ async def complete_school_id(
     user: Annotated[ActorProfileResponse, Depends(get_current_user)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> ActorProfileResponse:
-    return await auth_service.complete_school_id(
+    updated = await auth_service.complete_school_id(
         user_id=user.id,
         school_id=payload.school_id,
         ip_address=_client_ip(request),
     )
+    invalidate_actor_cache(user.id)
+    return updated
 
 
 @router.patch("/users/profile", response_model=ActorProfileResponse)

@@ -71,6 +71,10 @@ class Phase2FakeSupabaseGateway:
                         return False
                 elif str(val) != target:
                     return False
+            elif expr.startswith("ilike."):
+                target = expr[6:].lower()
+                if val is None or str(val).lower() != target:
+                    return False
             elif expr.startswith("gte."):
                 target = expr[4:]
                 if val is None or str(val) < target:

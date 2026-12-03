@@ -200,12 +200,14 @@ async def toggle_user_status(
     admin: Annotated[ActorProfileResponse, Depends(get_current_admin)],
     admin_service: Annotated[AdminService, Depends(get_admin_service)],
 ) -> AdminUserItem:
-    return await admin_service.set_user_active(
+    result = await admin_service.set_user_active(
         admin,
         user_id,
         payload.is_active,
         ip_address=_client_ip(request),
     )
+    invalidate_actor_cache(user_id)
+    return result
 
 
 @router.get("/categories", response_model=list[CategoryResponse])

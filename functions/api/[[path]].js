@@ -35,6 +35,10 @@ export async function onRequest(context) {
     headers.delete("host");
     headers.set("x-forwarded-proto", "https");
     headers.set("x-forwarded-host", incomingUrl.host);
+    const clientIp = request.headers.get("cf-connecting-ip");
+    if (clientIp) {
+        headers.set("x-forwarded-for", clientIp);
+    }
 
     const hasBody = request.method !== "GET" && request.method !== "HEAD";
     const upstreamResp = await fetch(targetUrl, {

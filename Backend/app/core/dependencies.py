@@ -346,6 +346,16 @@ def invalidate_actor_cache(actor_id: str | None = None) -> None:
         _ACTOR_CACHE.pop(k, None)
 
 
+def invalidate_actor_token(token: str) -> None:
+    """Clear cached RBAC actor entries associated with a specific bearer token on logout."""
+    if not token:
+        return
+    tok_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    stale_keys = [k for k in _ACTOR_CACHE if k[2] == tok_hash]
+    for k in stale_keys:
+        _ACTOR_CACHE.pop(k, None)
+
+
 async def _resolve_actor(
     *,
     token: str,

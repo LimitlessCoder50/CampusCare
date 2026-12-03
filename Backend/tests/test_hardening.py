@@ -481,3 +481,59 @@ def test_https_cookie_secure_flag_and_auth_rate_limiting():
     assert throttled.status_code == 429
     assert throttled.json()["error"]["code"] == "AUTH_RATE_LIMITED"
     _AUTH_RATE_BUCKETS.clear()
+
+
+def test_complete_school_id_and_logout_invalidate_actor_cache(hardened_env):
+    import hashlib
+    import time
+    from app.core.dependencies import _ACTOR_CACHE
+    from app.schemas.auth import ActorProfileResponse
+
+    client, fake_db, _, _ = hardened_env
+    uid, tok = fake_db.seed_user(
+        email="new.google.user@evsu.edu.ph",
+        first_name="New",
+        last_name="GoogleUser",
+        school_id=None,
+        profile_completed=False,
+    )
+    tok_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
+    stale_profile = ActorProfileResponse(
+        id=uid,
+        role="user",
+        email="new.google.user@evsu.edu.ph",
+        first_name="New",
+        last_name="GoogleUser",
+        school_id=None,
+        profile_completed=False,
+        is_active=True,
+    )
+    cache_key = ("https://example.supabase.co", "user", tok_hash)
+    _ACTOR_CACHE[cache_key] = (time.monotonic() + 60.0, stale_profile)
+
+    try:
+        # Completing School ID must immediately evict stale profile_completed=False entry
+        res = client.post(
+            "/api/v1/auth/users/school-id",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={"school_id": "2024-8888"},
+        )
+        assert res.status_code == 200
+        assert res.json()["profile_completed"] is True
+        assert res.json()["school_id"] == "2024-8888"
+        assert cache_key not in _ACTOR_CACHE
+
+        # Dashboard feed immediately works after School ID completion (no stale 403 SCHOOL_ID_REQUIRED)
+        feed = client.get(
+            "/api/v1/tickets/dashboard-feed",
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+        assert feed.status_code == 200
+
+        # Logout must also evict token entries from _ACTOR_CACHE
+        _ACTOR_CACHE[cache_key] = (time.monotonic() + 60.0, stale_profile)
+        out = client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {tok}"})
+        assert out.status_code == 200
+        assert cache_key not in _ACTOR_CACHE
+    finally:
+        _ACTOR_CACHE.pop(cache_key, None)
