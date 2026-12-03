@@ -40,6 +40,7 @@ _PRIVATE_NETWORKS = (
     ipaddress.ip_network("192.168.0.0/16"),
     ipaddress.ip_network("::1/128"),
 )
+_ALLOWED_CLOUD_GATEWAY_HOSTS = frozenset({"api.sms-gate.app"})
 
 # Process-local concurrency guard to block simultaneous double-clicks before DB round-trips settle
 _INFLIGHT_KEYS: set[str] = set()
@@ -80,7 +81,7 @@ def normalize_ph_number(phone: str | None) -> str:
 
 
 def validate_gateway_url(url: str | None) -> str:
-    """Enforce SSRF protection: http/https to localhost or private RFC1918 LAN IP only."""
+    """Enforce SSRF protection: localhost/private LAN IP or official HTTPS Android SMS Gateway cloud host."""
     raw = (url or "").strip().rstrip("/")
     if not raw:
         raise ValidationError("SMS_GATEWAY_URL is not configured.", code="SMS_GATEWAY_INVALID_URL")
@@ -100,17 +101,25 @@ def validate_gateway_url(url: str | None) -> str:
     if not host:
         raise ValidationError("SMS_GATEWAY_URL must specify a valid host.", code="SMS_GATEWAY_INVALID_URL")
 
+    if host in _ALLOWED_CLOUD_GATEWAY_HOSTS:
+        if parsed.scheme != "https":
+            raise ValidationError(
+                "Cloud SMS_GATEWAY_URL must use https://.",
+                code="SMS_GATEWAY_INVALID_URL",
+            )
+        return raw
+
     if host != "localhost":
         try:
             ip = ipaddress.ip_address(host)
         except ValueError as exc:
             raise ValidationError(
-                "SMS_GATEWAY_URL must point to localhost or a private LAN IP address.",
+                "SMS_GATEWAY_URL must point to localhost, a private LAN IP, or https://api.sms-gate.app.",
                 code="SMS_GATEWAY_SSRF_BLOCKED",
             ) from exc
         if not any(ip in net for net in _PRIVATE_NETWORKS):
             raise ValidationError(
-                "SMS_GATEWAY_URL must point to localhost or a private RFC1918 IP address.",
+                "SMS_GATEWAY_URL must point to localhost, a private RFC1918 IP, or https://api.sms-gate.app.",
                 code="SMS_GATEWAY_SSRF_BLOCKED",
             )
 

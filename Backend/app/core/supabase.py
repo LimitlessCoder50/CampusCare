@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import logging
 import time
 from typing import Any
 from urllib.parse import quote
@@ -14,6 +15,9 @@ from app.core.exceptions import (
     ExternalServiceError,
     ValidationError,
 )
+from app.core.security import validate_jwt_token
+
+_db_logger = logging.getLogger("campuscare.supabase")
 
 # Per-event-loop persistent HTTP connection pools, short-TTL token cache, and single-flight coalescing
 _HTTP_POOLS: dict[tuple[int, str], httpx.AsyncClient] = {}
@@ -68,6 +72,7 @@ class SupabaseGateway:
         self._base_url = settings.supabase_url.rstrip("/")
         self._anon_key = settings.supabase_anon_key
         self._service_key = settings.supabase_service_role_key
+        self._jwt_secret = getattr(settings, "supabase_jwt_secret", "")
 
     def _ensure_configured(self) -> None:
         if not self._base_url or not self._service_key or not self._anon_key:
@@ -173,9 +178,11 @@ class SupabaseGateway:
             params=params,
         )
         if resp.status_code >= 400:
-            raise ExternalServiceError(
-                f"Database query failed on {table}: {self._extract_error_message(resp)}"
-            )
+            msg = self._extract_error_message(resp)
+            if "invalid input syntax for type uuid" in msg.lower() or "22p02" in msg.lower():
+                return []
+            _db_logger.error("PostgREST select failed on %s (%d): %s", table, resp.status_code, msg)
+            raise ExternalServiceError("Database query could not be completed.")
         return resp.json()
 
     async def select_one(
@@ -321,6 +328,11 @@ class SupabaseGateway:
         return resp.json()
 
     async def get_user_from_token(self, access_token: str) -> dict[str, Any]:
+        jwt_exp = validate_jwt_token(
+            access_token,
+            jwt_secret=self._jwt_secret,
+            require_jwt_shape=True,
+        )
         token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
         cache_key = (self._base_url, token_hash)
         now = time.monotonic()
@@ -352,7 +364,10 @@ class SupabaseGateway:
             user_data = resp.json()
             if len(_TOKEN_USER_CACHE) >= _TOKEN_CACHE_MAX:
                 _TOKEN_USER_CACHE.clear()
-            _TOKEN_USER_CACHE[cache_key] = (time.monotonic() + _TOKEN_CACHE_TTL_SECONDS, user_data)
+            ttl = _TOKEN_CACHE_TTL_SECONDS
+            if jwt_exp is not None:
+                ttl = min(ttl, max(0.0, jwt_exp - time.time()))
+            _TOKEN_USER_CACHE[cache_key] = (time.monotonic() + ttl, user_data)
             if not fut.done():
                 fut.set_result(user_data)
             return dict(user_data)

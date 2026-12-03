@@ -8,7 +8,7 @@ from fastapi import Depends
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthenticationError, AuthorizationError
-from app.core.security import extract_bearer_token
+from app.core.security import extract_bearer_token, validate_jwt_token
 from app.core.supabase import SupabaseGateway
 from app.providers.email.base import EmailProvider
 from app.providers.email.factory import build_email_provider
@@ -362,6 +362,7 @@ async def _resolve_actor(
     inflight_key: tuple[int, str, str | None, str] | None = None
     fut: asyncio.Future[ActorProfileResponse] | None = None
     if use_cache:
+        jwt_exp = validate_jwt_token(token)
         tok_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         cache_key = (db._base_url, expected_role, tok_hash)
         cached = _ACTOR_CACHE.get(cache_key)
@@ -408,7 +409,10 @@ async def _resolve_actor(
                 if use_cache and cache_key is not None:
                     if len(_ACTOR_CACHE) > 512:
                         _ACTOR_CACHE.clear()
-                    _ACTOR_CACHE[cache_key] = (time.monotonic() + _ACTOR_CACHE_TTL, profile)
+                    actor_ttl = _ACTOR_CACHE_TTL
+                    if jwt_exp is not None:
+                        actor_ttl = min(actor_ttl, max(0.0, jwt_exp - time.time()))
+                    _ACTOR_CACHE[cache_key] = (time.monotonic() + actor_ttl, profile)
                 if fut is not None and not fut.done():
                     fut.set_result(profile)
                 return profile

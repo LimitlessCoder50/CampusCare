@@ -1,5 +1,7 @@
 """Authentication, OTP signup, Google OAuth sync, invites, and password reset routes."""
 
+from collections import deque
+import time
 from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 
@@ -11,7 +13,7 @@ from app.core.dependencies import (
     get_supabase_gateway,
     invalidate_actor_cache,
 )
-from app.core.exceptions import AuthenticationError
+from app.core.exceptions import AuthenticationError, RateLimitError
 from app.core.supabase import SupabaseGateway
 from app.schemas.auth import (
     ActorProfileResponse,
@@ -49,6 +51,40 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
+def _is_https_request(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    return forwarded_proto.split(",")[0].strip().lower() == "https"
+
+
+_AUTH_RATE_WINDOW_SECONDS = 60.0
+_AUTH_RATE_BUCKETS: dict[tuple[str, str], deque[float]] = {}
+
+
+def _enforce_auth_rate_limit(endpoint_key: str, client_ip: str | None, limit_per_minute: int) -> None:
+    if limit_per_minute <= 0:
+        return
+    ip_key = (client_ip or "unknown").strip() or "unknown"
+    key = (endpoint_key, ip_key)
+    now = time.monotonic()
+    cutoff = now - _AUTH_RATE_WINDOW_SECONDS
+    if len(_AUTH_RATE_BUCKETS) > 2048:
+        _AUTH_RATE_BUCKETS.clear()
+    bucket = _AUTH_RATE_BUCKETS.get(key)
+    if bucket is None:
+        bucket = deque()
+        _AUTH_RATE_BUCKETS[key] = bucket
+    while bucket and bucket[0] <= cutoff:
+        bucket.popleft()
+    if len(bucket) >= limit_per_minute:
+        raise RateLimitError(
+            "Too many authentication requests. Please wait a moment and try again.",
+            code="AUTH_RATE_LIMITED",
+        )
+    bucket.append(now)
+
+
 COOKIE_PATH = "/api/v1/auth"
 PORTAL_ROLES: tuple[PortalRole, ...] = ("user", "maintenance", "supply_office", "budget_office", "admin")
 
@@ -68,10 +104,13 @@ def _set_refresh_cookie(
     role: PortalRole,
     refresh_token: str | None,
     remember_me: bool = False,
+    request: Request | None = None,
 ) -> None:
     if not refresh_token:
         return
-    secure = settings.app_env.lower() == "production"
+    secure = settings.app_env.lower() == "production" or (
+        request is not None and _is_https_request(request)
+    )
     max_age = (
         settings.remember_me_days * 86400
         if remember_me
@@ -127,13 +166,16 @@ async def login(
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AuthSessionResponse:
-    session = await auth_service.login(payload, ip_address=_client_ip(request))
+    ip = _client_ip(request)
+    _enforce_auth_rate_limit("login", ip, settings.auth_rate_limit_per_minute)
+    session = await auth_service.login(payload, ip_address=ip)
     _set_refresh_cookie(
         response,
         settings,
         role=session.role,
         refresh_token=session.refresh_token,
         remember_me=payload.remember_me,
+        request=request,
     )
     return session
 
@@ -176,6 +218,7 @@ async def refresh_session(
         role=resolved_role,
         refresh_token=session.refresh_token,
         remember_me=remember_me,
+        request=request,
     )
     return session
 
@@ -252,6 +295,7 @@ async def google_sync(
         role=session.role,
         refresh_token=session.refresh_token,
         remember_me=False,
+        request=request,
     )
     return session
 
@@ -294,8 +338,11 @@ async def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> MessageResponse:
-    return await auth_service.forgot_password(payload, ip_address=_client_ip(request))
+    ip = _client_ip(request)
+    _enforce_auth_rate_limit("forgot_password", ip, settings.auth_rate_limit_per_minute)
+    return await auth_service.forgot_password(payload, ip_address=ip)
 
 
 @router.post("/profile/request-password-reset", response_model=MessageResponse)

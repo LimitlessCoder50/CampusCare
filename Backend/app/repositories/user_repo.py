@@ -20,9 +20,12 @@ class UserRepository:
         return await self._db.select_one("users", filters={"email": f"eq.{email.lower()}"})
 
     async def get_by_school_id(self, school_id: str) -> dict[str, Any] | None:
+        safe_id = school_id.strip().replace("%", "").replace("*", "")
+        if not safe_id:
+            return None
         return await self._db.select_one(
             "users",
-            filters={"school_id": f"ilike.{school_id.strip()}"},
+            filters={"school_id": f"ilike.{safe_id}"},
         )
 
     async def list_by_ids(self, user_ids: list[str]) -> dict[str, dict[str, Any]]:

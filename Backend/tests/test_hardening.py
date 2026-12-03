@@ -277,3 +277,207 @@ async def test_sms_gateway_and_notification_normalize_ph_phone():
     sem_bad = await sem.send_sms("12345", "Test alert")
     assert sem_bad.success is False
     assert "valid Philippine mobile number" in (sem_bad.error_message or "")
+
+
+def test_security_headers_and_sensitive_path_probes(hardened_env):
+    client, _, _, _ = hardened_env
+
+    health = client.get("/api/v1/health")
+    assert health.status_code == 200
+    assert health.headers.get("X-Content-Type-Options") == "nosniff"
+    assert health.headers.get("X-Frame-Options") == "DENY"
+    assert health.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+
+    for probe_path in (
+        "/.env",
+        "/Backend/.env",
+        "/static/../.env",
+        "/.git/config",
+        "/migrations/01_init.sql",
+        "/tests/test_hardening.py",
+    ):
+        res = client.get(probe_path)
+        assert res.status_code == 404, f"Expected 404 for {probe_path}, got {res.status_code}"
+
+
+def test_unhandled_exception_returns_generic_500_without_traceback():
+    from app.main import create_app
+
+    app = create_app()
+
+    @app.get("/api/v1/_test_crash")
+    async def _crash_route():
+        raise RuntimeError("sensitive /secret/db/path/credentials.py failure")
+
+    safe_client = TestClient(app, raise_server_exceptions=False)
+    res = safe_client.get("/api/v1/_test_crash")
+    assert res.status_code == 500
+    body = res.json()
+    assert body["error"]["code"] == "INTERNAL_SERVER_ERROR"
+    assert "Traceback" not in res.text
+    assert "credentials.py" not in res.text
+    assert "RuntimeError" not in res.text
+
+
+def test_jwt_alg_none_expired_and_forged_tokens_rejected(hardened_env):
+    import base64
+    import json
+    import time
+    import jwt
+    from app.core.exceptions import AuthenticationError
+    from app.core.security import validate_jwt_token
+
+    client, _, _, _ = hardened_env
+
+    def _b64url(data: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+    future_exp = int(time.time()) + 3600
+    past_exp = int(time.time()) - 120
+
+    alg_none_empty_sig = f"{_b64url({'alg': 'none', 'typ': 'JWT'})}.{_b64url({'sub': 'u1', 'exp': future_exp})}."
+    alg_none_fake_sig = f"{_b64url({'alg': 'none', 'typ': 'JWT'})}.{_b64url({'sub': 'u1', 'exp': future_exp})}.sig"
+    disallowed_alg = jwt.encode({"sub": "u1", "exp": future_exp}, "secret-key-at-least-48-bytes-long-for-hs384-test!!", algorithm="HS384")
+    expired_hs256 = jwt.encode({"sub": "u1", "exp": past_exp}, "secret-key-at-least-32-bytes-long!!", algorithm="HS256")
+    missing_exp = jwt.encode({"sub": "u1"}, "secret-key-at-least-32-bytes-long!!", algorithm="HS256")
+
+    for bad_token in (alg_none_empty_sig, alg_none_fake_sig, disallowed_alg, expired_hs256, missing_exp):
+        res = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {bad_token}"})
+        assert res.status_code == 401
+        assert res.json()["error"]["code"] == "AUTHENTICATION_FAILED"
+
+    valid_hs256 = jwt.encode({"sub": "u1", "exp": future_exp}, "correct-jwt-secret-32-bytes-minimum!", algorithm="HS256")
+    assert validate_jwt_token(valid_hs256, jwt_secret="correct-jwt-secret-32-bytes-minimum!") == float(future_exp)
+    with pytest.raises(AuthenticationError):
+        validate_jwt_token(valid_hs256, jwt_secret="wrong-jwt-secret-32-bytes-minimum!!!")
+
+
+def test_bola_idor_rbac_and_filter_injection_guards(hardened_env):
+    client, fake_db, tok_a, _ = hardened_env
+    _, tok_b = fake_db.seed_user(
+        email="second.user@evsu.edu.ph",
+        first_name="Bea",
+        last_name="Cruz",
+        school_id="2024-0100",
+        profile_completed=True,
+    )
+    png = _make_image_bytes("PNG")
+
+    created = client.post(
+        "/api/v1/tickets",
+        headers={"Authorization": f"Bearer {tok_a}"},
+        data={
+            "category_id": "1",
+            "building": "IT Building",
+            "room": "Room 201",
+            "asset": "Ceiling Fan",
+            "description": "Fan blades wobbling loudly.",
+        },
+        files={"photo": ("fan.png", png, "image/png")},
+    )
+    assert created.status_code == 201
+    ticket_id = created.json()["id"]
+
+    # BOLA / IDOR: Reporter B cannot view, cancel, reopen, or rate Reporter A's ticket
+    headers_b = {"Authorization": f"Bearer {tok_b}"}
+    assert client.get(f"/api/v1/tickets/{ticket_id}", headers=headers_b).status_code == 403
+    assert client.post(f"/api/v1/tickets/{ticket_id}/cancel", headers=headers_b, json={}).status_code == 403
+    assert client.post(
+        f"/api/v1/tickets/{ticket_id}/reopen",
+        headers=headers_b,
+        json={"reason": "Trying unauthorized reopen"},
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/tickets/{ticket_id}/feedback",
+        headers=headers_b,
+        json={"rating": 5, "confirm_close": True},
+    ).status_code == 403
+
+    # RBAC: Reporter cannot manage buildings/rooms, run SMS test, or read audit logs
+    assert client.post(
+        "/api/v1/admin/buildings",
+        headers=headers_b,
+        json={"name": "Unauthorized Bldg", "code": "UB"},
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/admin/rooms",
+        headers=headers_b,
+        json={"building_id": 1, "name": "Room 101"},
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/admin/sms/test",
+        headers=headers_b,
+        json={"phone_number": "09171234567"},
+    ).status_code == 403
+    assert client.get("/api/v1/logs/audit", headers=headers_b).status_code == 403
+
+    # Wildcard / PostgREST filter injection in school_id rejected (422)
+    wildcard_sid = client.post(
+        "/api/v1/auth/users/school-id",
+        headers=headers_b,
+        json={"school_id": "2024*"},
+    )
+    assert wildcard_sid.status_code == 422
+
+
+def test_https_cookie_secure_flag_and_auth_rate_limiting():
+    from app.main import create_app
+    from app.routers.auth import _AUTH_RATE_BUCKETS
+    from tests.test_auth_phase1 import FakeEmailProvider, FakeSupabaseGateway
+
+    _AUTH_RATE_BUCKETS.clear()
+    settings = Settings(
+        app_env="development",
+        app_secret_key="test-secret-key-for-fernet-derivation-123456",
+        supabase_url="https://example.supabase.co",
+        supabase_anon_key="anon-test",
+        supabase_service_role_key="service-test",
+        auth_rate_limit_per_minute=3,
+    )
+    fake_db = FakeSupabaseGateway()
+    fake_email = FakeEmailProvider()
+    uid, _ = fake_db.seed_auth_user("student.https@evsu.edu.ph", "SecretPass123!")
+    fake_db.tables["users"].append(
+        {
+            "id": uid,
+            "email": "student.https@evsu.edu.ph",
+            "first_name": "Juan",
+            "middle_name": None,
+            "last_name": "Dela Cruz",
+            "school_id": "2024-7777",
+            "profile_completed": True,
+            "is_active": True,
+        }
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_supabase_gateway] = lambda: fake_db
+    app.dependency_overrides[get_email_provider] = lambda: fake_email
+    client = TestClient(app)
+
+    # HTTPS via reverse proxy sets Secure, HttpOnly, SameSite=lax
+    https_login = client.post(
+        "/api/v1/auth/login",
+        headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "10.0.0.50"},
+        json={"email": "student.https@evsu.edu.ph", "password": "SecretPass123!"},
+    )
+    assert https_login.status_code == 200
+    set_cookies = https_login.headers.get_list("set-cookie")
+    assert any("cc_refresh_user=" in c and "HttpOnly" in c and "Secure" in c and "SameSite=lax" in c for c in set_cookies)
+
+    # Burst login attempts from one IP trigger 429 on 4th attempt (limit=3/min)
+    for _ in range(2):
+        client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "10.0.0.50"},
+            json={"email": "student.https@evsu.edu.ph", "password": "wrong"},
+        )
+    throttled = client.post(
+        "/api/v1/auth/login",
+        headers={"X-Forwarded-For": "10.0.0.50"},
+        json={"email": "student.https@evsu.edu.ph", "password": "wrong"},
+    )
+    assert throttled.status_code == 429
+    assert throttled.json()["error"]["code"] == "AUTH_RATE_LIMITED"
+    _AUTH_RATE_BUCKETS.clear()

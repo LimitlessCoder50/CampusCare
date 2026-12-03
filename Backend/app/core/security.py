@@ -6,10 +6,12 @@ import re
 import secrets
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import Header
+import jwt
 
 from app.core.exceptions import AuthenticationError, ValidationError
 
 _PH_PHONE_RE = re.compile(r"^(?:\+639|639|09|9)\d{9}$")
+_ALLOWED_JWT_ALGORITHMS: tuple[str, ...] = ("HS256", "ES256", "RS256")
 
 
 def generate_otp(length: int = 6) -> str:
@@ -102,6 +104,54 @@ def split_google_name(user_meta: dict, email: str) -> tuple[str, str | None, str
     return given, None, family
 
 
+def validate_jwt_token(
+    token: str,
+    *,
+    jwt_secret: str = "",
+    require_jwt_shape: bool = False,
+) -> float | None:
+    """Validate JWT structure, pinned algorithms, signature (when secret set), and exp claim."""
+    if "." not in token:
+        if require_jwt_shape:
+            raise AuthenticationError("Invalid authorization token.")
+        return None
+
+    parts = token.split(".")
+    if len(parts) != 3 or not all(parts):
+        raise AuthenticationError("Invalid or unsigned authorization token.")
+
+    try:
+        header = jwt.get_unverified_header(token)
+    except jwt.InvalidTokenError as exc:
+        raise AuthenticationError("Malformed authorization token.") from exc
+
+    alg = str(header.get("alg") or "").strip()
+    if not alg or alg.lower() == "none" or alg not in _ALLOWED_JWT_ALGORITHMS:
+        raise AuthenticationError("Unsupported or insecure token algorithm.")
+
+    try:
+        if jwt_secret:
+            claims = jwt.decode(
+                token,
+                jwt_secret,
+                algorithms=["HS256"],
+                options={"require": ["exp"], "verify_aud": False},
+            )
+        else:
+            claims = jwt.decode(
+                token,
+                options={"verify_signature": False, "verify_exp": True, "require": ["exp"]},
+                algorithms=list(_ALLOWED_JWT_ALGORITHMS),
+            )
+    except jwt.ExpiredSignatureError as exc:
+        raise AuthenticationError("Session expired. Please sign in again.") from exc
+    except jwt.InvalidTokenError as exc:
+        raise AuthenticationError("Invalid authorization token.") from exc
+
+    exp_val = claims.get("exp")
+    return float(exp_val) if isinstance(exp_val, (int, float)) else None
+
+
 def extract_bearer_token(authorization: str | None = Header(default=None)) -> str:
     """Extract JWT bearer token from Authorization header."""
     if not authorization or not authorization.lower().startswith("bearer "):
@@ -109,5 +159,6 @@ def extract_bearer_token(authorization: str | None = Header(default=None)) -> st
     token = authorization.split(" ", 1)[1].strip()
     if not token:
         raise AuthenticationError("Missing authorization token.")
+    validate_jwt_token(token)
     return token
 

@@ -12,6 +12,7 @@ import {
 } from "../core/session.js?v=20261202c";
 import {
     emitLiveSync,
+    escapeHtml,
     hideFeedback,
     onLiveSync,
     safeMediaUrl,
@@ -401,13 +402,13 @@ function renderDeptBudgets() {
                 <div class="card-body">
                     <div class="d-flex justify-content-between align-items-start mb-2">
                         <div>
-                            <span class="badge text-bg-light border mb-1">${b.department_code} · FY ${b.fiscal_year}</span>
+                            <span class="badge text-bg-light border mb-1">${escapeHtml(b.department_code)} · FY ${Number(b.fiscal_year) || currentYear}</span>
                             <h6 class="fw-bold mb-0 dept-title"></h6>
                         </div>
                         <button type="button" class="btn btn-sm btn-outline-secondary act-edit-alloc">Edit</button>
                     </div>
                     <div class="progress mb-2" style="height: 8px;">
-                        <div class="progress-bar ${b.utilization_pct >= 90 ? "bg-danger" : "bg-warning"}" style="width: ${Math.min(100, b.utilization_pct)}%"></div>
+                        <div class="progress-bar ${b.utilization_pct >= 90 ? "bg-danger" : "bg-warning"}" style="width: ${Math.min(100, Math.max(0, Number(b.utilization_pct) || 0))}%"></div>
                     </div>
                     <div class="d-flex justify-content-between small text-muted">
                         <span>Allocated: <strong>${fmtPhp(b.allocated_amount)}</strong></span>

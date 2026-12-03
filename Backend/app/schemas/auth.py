@@ -1,7 +1,10 @@
 """Authentication, OTP registration, Google sync, invite activation, and reset schemas."""
 
+import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
+
+_SAFE_SCHOOL_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-_/ ]{1,49}$")
 
 from app.schemas.common import (
     clean_optional_text,
@@ -93,7 +96,10 @@ class RegisterInitRequest(BaseModel):
     @field_validator("school_id")
     @classmethod
     def _clean_req_school_id(cls, value: str) -> str:
-        return normalize_code_text(clean_required_text(value, min_length=2, label="School ID"))
+        cleaned = normalize_code_text(clean_required_text(value, min_length=2, label="School ID"))
+        if not _SAFE_SCHOOL_ID_RE.match(cleaned):
+            raise ValueError("School ID contains invalid characters.")
+        return cleaned
 
     @field_validator("middle_name")
     @classmethod
@@ -147,7 +153,10 @@ class CompleteSchoolIdRequest(BaseModel):
     @field_validator("school_id")
     @classmethod
     def _clean_school_id(cls, value: str) -> str:
-        return normalize_code_text(clean_required_text(value, min_length=2, label="School ID"))
+        cleaned = normalize_code_text(clean_required_text(value, min_length=2, label="School ID"))
+        if not _SAFE_SCHOOL_ID_RE.match(cleaned):
+            raise ValueError("School ID contains invalid characters.")
+        return cleaned
 
 
 class UserNameUpdateRequest(BaseModel):

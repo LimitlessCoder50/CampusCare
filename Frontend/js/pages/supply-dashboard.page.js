@@ -503,8 +503,12 @@ function populateAssetBuildingSelect(selectedBuilding = "") {
 }
 
 function populateCatalogSelects() {
-    const catOpts = state.categories.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
-    const deptOpts = state.departments.map((d) => `<option value="${d.id}">${d.code} — ${d.name}</option>`).join("");
+    const catOpts = state.categories
+        .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
+        .join("");
+    const deptOpts = state.departments
+        .map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.code)} — ${escapeHtml(d.name)}</option>`)
+        .join("");
     ["partCatSelect", "assetCatSelect", "drCatSelect"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = catOpts;
@@ -1027,7 +1031,7 @@ function renderPartsTable(parts) {
             <td class="fw-semibold"></td>
             <td></td>
             <td></td>
-            <td><span class="badge ${p.is_low_stock ? "text-bg-danger" : "text-bg-light border"}">${p.quantity_on_hand} ${p.unit}</span></td>
+            <td><span class="badge ${p.is_low_stock ? "text-bg-danger" : "text-bg-light border"}">${Number(p.quantity_on_hand) || 0} ${escapeHtml(p.unit || "pcs")}</span></td>
             <td>${fmtCurrency(p.unit_cost)}</td>
             <td class="text-end">
                 <button type="button" class="btn btn-xs btn-sm btn-outline-secondary me-1 act-edit">Edit</button>
@@ -1055,9 +1059,9 @@ function renderTransactionsTable(txs) {
         const tr = document.createElement("tr");
         tr.innerHTML = `
             <td></td>
-            <td><span class="badge text-bg-light border">${t.transaction_type}</span></td>
-            <td class="${t.quantity_delta >= 0 ? "text-success fw-bold" : "text-danger fw-bold"}">${t.quantity_delta >= 0 ? `+${t.quantity_delta}` : t.quantity_delta}</td>
-            <td>${t.balance_after}</td>
+            <td><span class="badge text-bg-light border">${escapeHtml(t.transaction_type)}</span></td>
+            <td class="${t.quantity_delta >= 0 ? "text-success fw-bold" : "text-danger fw-bold"}">${t.quantity_delta >= 0 ? `+${Number(t.quantity_delta)}` : Number(t.quantity_delta)}</td>
+            <td>${Number(t.balance_after) || 0}</td>
             <td></td>
             <td class="text-muted">${t.created_at ? new Date(t.created_at).toLocaleString() : ""}</td>
         `;
@@ -1115,7 +1119,7 @@ function renderAssetsTable(assets) {
             <td></td>
             <td></td>
             <td><div class="asset-seller-cell"></div><div class="text-muted asset-contact-cell" style="font-size:0.75rem;"></div></td>
-            <td><span class="badge rounded-pill ${wm.cls}">${wm.label}</span><div class="text-muted" style="font-size:0.72rem;">${a.warranty_expires_at || ""}</div></td>
+            <td><span class="badge rounded-pill ${wm.cls}">${wm.label}</span><div class="text-muted" style="font-size:0.72rem;">${escapeHtml(a.warranty_expires_at || "")}</div></td>
             <td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary act-edit">Edit</button></td>
         `;
         tr.children[0].textContent = a.asset_tag;
@@ -1399,7 +1403,9 @@ function openIssueModal(req) {
 
     const assetSel = document.getElementById("issueAssetSelect");
     assetSel.innerHTML = `<option value="">-- Optional asset link --</option>` +
-        state.assets.map((a) => `<option value="${a.id}">${a.asset_tag} · ${a.name}</option>`).join("");
+        state.assets
+            .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.asset_tag)} · ${escapeHtml(a.name)}</option>`)
+            .join("");
     assetSel.value = req.asset_id || "";
     document.getElementById("issueRemarksInput").value = "";
     bootstrap.Modal.getOrCreateInstance(document.getElementById("issueModal")).show();
@@ -1511,7 +1517,7 @@ function openDirectRequestModal() {
     const partSel = document.getElementById("drExistingPartSelect");
     if (partSel) {
         partSel.innerHTML = `<option value="">-- Request New Spare Part --</option>` +
-            state.parts.map((p) => `<option value="${p.id}">${escapeHtml(p.sku)} · ${escapeHtml(p.name)} (Stock: ${p.quantity_on_hand} ${escapeHtml(p.unit || "pcs")})</option>`).join("");
+            state.parts.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.sku)} · ${escapeHtml(p.name)} (Stock: ${Number(p.quantity_on_hand) || 0} ${escapeHtml(p.unit || "pcs")})</option>`).join("");
         partSel.value = "";
     }
 

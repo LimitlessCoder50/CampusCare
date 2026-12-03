@@ -45,6 +45,7 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="1.0.0",
         description="Web-Based Campus Asset Reporting and Ticketing System with SMS Integration for EVSU-OC.",
+        debug=False,
         lifespan=lifespan,
     )
 
@@ -55,6 +56,9 @@ def create_app() -> FastAPI:
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         response.headers["X-Response-Time-Ms"] = f"{elapsed_ms:.1f}"
         response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         path = request.url.path
         if path.startswith("/api/v1/supply") or path.startswith("/api/v1/budget"):
             _perf_logger.info(

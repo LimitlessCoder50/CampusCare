@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     # App
     app_name: str = "CampusCare V1 API"
     app_env: str = "development"
-    app_debug: bool = True
+    app_debug: bool = False
     app_secret_key: str = "dev-secret-change-in-production-min-32-chars"
     frontend_base_url: str = "http://127.0.0.1:5500"
     cors_origins: str = (
@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
+    supabase_jwt_secret: str = ""
 
     # Email / SMTP
     email_provider: str = "console"  # console | gmail_smtp
@@ -65,6 +66,7 @@ class Settings(BaseSettings):
     invite_expiry_hours: int = 48
     inactivity_timeout_minutes: int = 90
     remember_me_days: int = 7
+    auth_rate_limit_per_minute: int = 20
 
     # Ticketing & Media Storage
     storage_bucket: str = "ticket-photos"

@@ -101,11 +101,13 @@ def test_phone_normalization_masking_ssrf_and_sanitization():
     assert validate_gateway_url("http://10.0.0.25:8080") == "http://10.0.0.25:8080"
     assert validate_gateway_url("https://172.16.4.12:8443") == "https://172.16.4.12:8443"
     assert validate_gateway_url("http://192.168.1.100:8080") == "http://192.168.1.100:8080"
+    assert validate_gateway_url("https://api.sms-gate.app/3rdparty/v1/") == "https://api.sms-gate.app/3rdparty/v1"
 
     for blocked in (
         "",
         "ftp://192.168.1.100:8080",
         "http://user:pass@192.168.1.100:8080",
+        "http://api.sms-gate.app/3rdparty/v1",
         "https://evil.example.com/message",
         "http://8.8.8.8:8080",
         "http://169.254.169.254/latest/meta-data",

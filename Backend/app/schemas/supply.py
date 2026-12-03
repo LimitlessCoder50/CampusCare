@@ -1,8 +1,20 @@
 """Supply Office schemas: spare parts inventory, assets & warranties, and parts requests."""
 
 from datetime import date
+import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+_SAFE_RECORD_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+
+
+def _clean_safe_record_id(value: str | None) -> str | None:
+    cleaned = clean_optional_text(value)
+    if cleaned is None:
+        return None
+    if not _SAFE_RECORD_ID_RE.match(cleaned):
+        raise ValueError("Invalid record identifier format.")
+    return cleaned
 
 from app.schemas.common import (
     clean_optional_text,
@@ -302,7 +314,7 @@ class PartsRequestCreateRequest(BaseModel):
     @field_validator("spare_part_id", "asset_id")
     @classmethod
     def _clean_id(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return _clean_safe_record_id(value)
 
 
 class PartsRequestLineItem(BaseModel):
@@ -322,7 +334,7 @@ class PartsRequestLineItem(BaseModel):
     @field_validator("spare_part_id", "asset_id")
     @classmethod
     def _clean_line_id(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return _clean_safe_record_id(value)
 
 
 class PartsRequestBatchCreateRequest(BaseModel):
@@ -345,7 +357,12 @@ class PartsRequestIssueRequest(BaseModel):
     asset_id: str | None = None
     supply_remarks: str | None = Field(default=None, max_length=500)
 
-    @field_validator("spare_part_id", "asset_id", "supply_remarks")
+    @field_validator("spare_part_id", "asset_id")
+    @classmethod
+    def _clean_opt_ids(cls, value: str | None) -> str | None:
+        return _clean_safe_record_id(value)
+
+    @field_validator("supply_remarks")
     @classmethod
     def _clean_opt(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
@@ -379,7 +396,7 @@ class PartsRequestEscalateBudgetRequest(BaseModel):
     @field_validator("asset_id")
     @classmethod
     def _clean_asset(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return _clean_safe_record_id(value)
 
 
 class PartsRequestPlaceOrderRequest(BaseModel):
@@ -437,7 +454,7 @@ class SupplyDirectRequestCreate(BaseModel):
     @field_validator("spare_part_id")
     @classmethod
     def _clean_part_id(cls, value: str | None) -> str | None:
-        return clean_optional_text(value)
+        return _clean_safe_record_id(value)
 
 
 class PartsRequestArriveRequest(BaseModel):

@@ -1,10 +1,13 @@
 """Domain exceptions and unified FastAPI JSON error handlers."""
 
+import logging
 from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+_error_logger = logging.getLogger("campuscare.errors")
 
 
 class AppError(Exception):
@@ -100,6 +103,27 @@ def register_exception_handlers(app: FastAPI) -> None:
                     "code": "REQUEST_VALIDATION_ERROR",
                     "message": first_msg,
                     "details": jsonable_encoder(errors),
+                },
+            },
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        _error_logger.exception(
+            "Unhandled server exception on %s %s",
+            request.method,
+            request.url.path,
+            exc_info=exc,
+        )
+        generic_msg = "An unexpected internal error occurred."
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": generic_msg,
+                "error": {
+                    "code": "INTERNAL_SERVER_ERROR",
+                    "message": generic_msg,
+                    "details": None,
                 },
             },
         )
