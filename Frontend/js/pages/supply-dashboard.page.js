@@ -80,6 +80,7 @@ const state = {
     locations: { buildings: [], assets: [] },
     activeRequest: null,
     issueSelectedPartId: null,
+    issueSelectedAssetId: null,
     editingPart: null,
     deletingPart: null,
     editingAsset: null,
@@ -1387,6 +1388,89 @@ function renderIssuePartSuggestions(query = "") {
     box.hidden = false;
 }
 
+function formatAssetDisplayLabel(asset) {
+    return `${asset.asset_tag} · ${asset.name}`;
+}
+
+function getAvailableInventoryAssets() {
+    return state.assets.filter((a) => a.status !== "retired");
+}
+
+function resolveTypedIssueAsset(rawValue) {
+    const query = String(rawValue || "").trim().toLowerCase();
+    if (!query) return null;
+    const pool = getAvailableInventoryAssets();
+    if (state.issueSelectedAssetId) {
+        const selected = pool.find((a) => String(a.id) === String(state.issueSelectedAssetId));
+        if (selected && formatAssetDisplayLabel(selected).toLowerCase() === query) {
+            return selected;
+        }
+    }
+    const exactMatches = pool.filter(
+        (a) =>
+            formatAssetDisplayLabel(a).toLowerCase() === query ||
+            String(a.asset_tag || "").toLowerCase() === query ||
+            String(a.name || "").toLowerCase() === query
+    );
+    return exactMatches.length === 1 ? exactMatches[0] : null;
+}
+
+function renderIssueAssetSuggestions(query = "") {
+    const box = document.getElementById("issueAssetSuggestions");
+    if (!box) return;
+    const term = String(query || "").trim().toLowerCase();
+    const matches = getAvailableInventoryAssets()
+        .filter((a) => {
+            if (!term) return true;
+            return (
+                String(a.asset_tag || "").toLowerCase().includes(term) ||
+                String(a.name || "").toLowerCase().includes(term) ||
+                String(a.brand || "").toLowerCase().includes(term) ||
+                String(a.building || "").toLowerCase().includes(term) ||
+                String(a.room || "").toLowerCase().includes(term) ||
+                formatAssetDisplayLabel(a).toLowerCase().includes(term)
+            );
+        })
+        .sort((a, b) => {
+            const aInStockroom = !a.building && !a.room ? 0 : 1;
+            const bInStockroom = !b.building && !b.room ? 0 : 1;
+            if (aInStockroom !== bInStockroom) return aInStockroom - bInStockroom;
+            return String(a.asset_tag || "").localeCompare(String(b.asset_tag || ""));
+        });
+
+    box.innerHTML = "";
+    if (!matches.length) {
+        box.innerHTML = `<div class="list-group-item small text-danger py-2 px-3">Asset does not exist in inventory.</div>`;
+        box.hidden = false;
+        return;
+    }
+
+    matches.slice(0, 3).forEach((a) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "list-group-item list-group-item-action py-2 px-3 small d-flex justify-content-between align-items-center gap-2";
+        const locLabel = [a.building, a.room].filter(Boolean).join(" · ") || "Stockroom";
+        const locCls = !a.building && !a.room ? "text-bg-success-subtle text-success-emphasis border" : "text-bg-light border";
+        btn.innerHTML = `
+            <span class="text-truncate"><strong>${escapeHtml(a.asset_tag)}</strong> · ${escapeHtml(a.name)}</span>
+            <span class="badge ${locCls} flex-shrink-0">${escapeHtml(locLabel)}</span>
+        `;
+        btn.addEventListener("mousedown", (ev) => {
+            ev.preventDefault();
+            state.issueSelectedAssetId = a.id;
+            const inputEl = document.getElementById("issueAssetInput");
+            if (inputEl) {
+                inputEl.value = formatAssetDisplayLabel(a);
+                inputEl.classList.remove("is-invalid");
+            }
+            hideFeedback("issueFormFeedback");
+            box.hidden = true;
+        });
+        box.appendChild(btn);
+    });
+    box.hidden = false;
+}
+
 function openIssueModal(req) {
     state.activeRequest = req;
     hideFeedback("issueFormFeedback");
@@ -1401,12 +1485,16 @@ function openIssueModal(req) {
     const suggestionsBox = document.getElementById("issuePartSuggestions");
     if (suggestionsBox) suggestionsBox.hidden = true;
 
-    const assetSel = document.getElementById("issueAssetSelect");
-    assetSel.innerHTML = `<option value="">-- Optional asset link --</option>` +
-        state.assets
-            .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.asset_tag)} · ${escapeHtml(a.name)}</option>`)
-            .join("");
-    assetSel.value = req.asset_id || "";
+    const assetInput = document.getElementById("issueAssetInput");
+    assetInput?.classList.remove("is-invalid");
+    const prelinkedAsset = req.asset_id
+        ? getAvailableInventoryAssets().find((a) => String(a.id) === String(req.asset_id))
+        : null;
+    state.issueSelectedAssetId = prelinkedAsset ? prelinkedAsset.id : null;
+    if (assetInput) assetInput.value = prelinkedAsset ? formatAssetDisplayLabel(prelinkedAsset) : "";
+    const assetSuggestionsBox = document.getElementById("issueAssetSuggestions");
+    if (assetSuggestionsBox) assetSuggestionsBox.hidden = true;
+
     document.getElementById("issueRemarksInput").value = "";
     bootstrap.Modal.getOrCreateInstance(document.getElementById("issueModal")).show();
 }
@@ -1797,7 +1885,10 @@ function initHandlers() {
 
     const issuePartInput = document.getElementById("issuePartInput");
     const issueSuggestionsBox = document.getElementById("issuePartSuggestions");
+    const issueAssetInput = document.getElementById("issueAssetInput");
+    const issueAssetSuggestionsBox = document.getElementById("issueAssetSuggestions");
     issuePartInput?.addEventListener("focus", () => {
+        if (issueAssetSuggestionsBox) issueAssetSuggestionsBox.hidden = true;
         renderIssuePartSuggestions(issuePartInput.value);
     });
     issuePartInput?.addEventListener("input", () => {
@@ -1806,10 +1897,24 @@ function initHandlers() {
         hideFeedback("issueFormFeedback");
         renderIssuePartSuggestions(issuePartInput.value);
     });
+    issueAssetInput?.addEventListener("focus", () => {
+        if (issueSuggestionsBox) issueSuggestionsBox.hidden = true;
+        renderIssueAssetSuggestions(issueAssetInput.value);
+    });
+    issueAssetInput?.addEventListener("input", () => {
+        state.issueSelectedAssetId = null;
+        issueAssetInput.classList.remove("is-invalid");
+        hideFeedback("issueFormFeedback");
+        renderIssueAssetSuggestions(issueAssetInput.value);
+    });
     document.addEventListener("click", (e) => {
-        const wrap = document.getElementById("issuePartPickerWrap");
-        if (issueSuggestionsBox && wrap && !wrap.contains(e.target)) {
+        const partWrap = document.getElementById("issuePartPickerWrap");
+        if (issueSuggestionsBox && partWrap && !partWrap.contains(e.target)) {
             issueSuggestionsBox.hidden = true;
+        }
+        const assetWrap = document.getElementById("issueAssetPickerWrap");
+        if (issueAssetSuggestionsBox && assetWrap && !assetWrap.contains(e.target)) {
+            issueAssetSuggestionsBox.hidden = true;
         }
     });
 
@@ -1818,6 +1923,7 @@ function initHandlers() {
         if (!state.activeRequest) return;
         hideFeedback("issueFormFeedback");
         issuePartInput?.classList.remove("is-invalid");
+        issueAssetInput?.classList.remove("is-invalid");
 
         const typedPart = issuePartInput?.value.trim() || "";
         const matchedPart = resolveTypedIssuePart(typedPart);
@@ -1849,11 +1955,24 @@ function initHandlers() {
             return;
         }
 
+        const typedAsset = issueAssetInput?.value.trim() || "";
+        const matchedAsset = resolveTypedIssueAsset(typedAsset);
+        if (typedAsset && !matchedAsset) {
+            issueAssetInput?.classList.add("is-invalid");
+            issueAssetInput?.focus();
+            showFeedback(
+                "issueFormFeedback",
+                "Asset does not exist in inventory. Please select an existing asset from the suggestions or leave blank.",
+                "error"
+            );
+            return;
+        }
+
         const btn = document.getElementById("btnConfirmIssue");
         const prevStatus = state.activeRequest.status;
         setButtonLoading(btn, true, "Issue to Maintenance");
         try {
-            const selectedAssetId = document.getElementById("issueAssetSelect").value || null;
+            const selectedAssetId = matchedAsset ? matchedAsset.id : null;
             const updated = await supplyService.issueRequest(state.session.accessToken, state.activeRequest.id, {
                 spare_part_id: matchedPart ? matchedPart.id : null,
                 asset_id: selectedAssetId,
