@@ -1,5 +1,6 @@
 """Notification orchestration: SMS primary dispatch, automatic Gmail failover & delivery logs."""
 
+from dataclasses import replace
 import logging
 from typing import Any
 import uuid
@@ -81,18 +82,21 @@ class NotificationService:
         tech_email = technician["email"]
         portal_url = f"{self._settings.frontend_base_url}/users/login.html"
 
-        msg = build_ticket_alert_email(
-            to_email=tech_email,
-            first_name=technician["first_name"],
-            ticket_code=ticket["ticket_code"],
-            category_name=category_name,
-            asset=ticket["asset"],
-            building=ticket["building"],
-            room=ticket["room"],
-            description=ticket["description"],
-            portal_url=portal_url,
-            fallback_reason=fallback_reason,
-            is_reopened=is_reopened,
+        msg = replace(
+            build_ticket_alert_email(
+                to_email=tech_email,
+                first_name=technician["first_name"],
+                ticket_code=ticket["ticket_code"],
+                category_name=category_name,
+                asset=ticket["asset"],
+                building=ticket["building"],
+                room=ticket["room"],
+                description=ticket["description"],
+                portal_url=portal_url,
+                fallback_reason=fallback_reason,
+                is_reopened=is_reopened,
+            ),
+            log_dispatch=False,
         )
 
         try:
@@ -298,13 +302,127 @@ class NotificationService:
         status: str | None = None,
         limit: int = 50,
     ) -> list[NotificationLogResponse]:
-        rows = await self._logs.list_notification_logs(
-            ticket_id=ticket_id,
-            channel=channel,
-            status=status,
-            limit=limit,
-        )
-        return await self._enrich_notification_logs(rows)
+        notif_rows: list[dict[str, Any]] = []
+        if channel != "email":
+            notif_rows = await self._logs.list_notification_logs(
+                ticket_id=ticket_id,
+                channel=channel,
+                status=status,
+                limit=limit,
+            )
+
+        items = await self._enrich_notification_logs(notif_rows)
+
+        # Track idempotency keys already present in notification_logs to avoid duplicates
+        seen_sms_keys: set[str] = set()
+        for r in notif_rows:
+            if r.get("channel") == "sms" and isinstance(r.get("provider_response"), dict):
+                ikey = str(r["provider_response"].get("idempotency_key") or "").strip()
+                if ikey:
+                    seen_sms_keys.add(ikey)
+
+        # Merge sms_logs entries (e.g. admin_test, ticket_resolved) that don't live in notification_logs
+        if channel in (None, "", "sms"):
+            try:
+                sms_rows = await self._logs.list_sms_logs(ticket_id=ticket_id, limit=limit)
+            except Exception:
+                sms_rows = []
+
+            event_labels = {
+                "admin_test": "Admin Test SMS",
+                "ticket_resolved": "Ticket Resolved SMS",
+                "ticket_assigned": "Ticket Alert SMS",
+                "ticket_reopened": "Ticket Reopened SMS",
+            }
+            ticket_cache: dict[str, str | None] = {}
+            for s in sms_rows:
+                raw_status = str(s.get("status") or "")
+                if raw_status not in ("sent", "failed_permanent"):
+                    continue
+                mapped_status = "sent" if raw_status == "sent" else "failed"
+                if status and mapped_status != status:
+                    continue
+                ikey = str(s.get("idempotency_key") or "").strip()
+                if ikey and ikey in seen_sms_keys:
+                    continue
+
+                ev_type = str(s.get("event_type") or "sms")
+                ev_label = event_labels.get(ev_type, ev_type.replace("_", " ").title())
+                tid = str(s["ticket_id"]) if s.get("ticket_id") else None
+                t_code: str | None = None
+                if tid:
+                    if tid not in ticket_cache:
+                        t_row = await self._tickets.get_by_id(tid)
+                        ticket_cache[tid] = t_row["ticket_code"] if t_row else None
+                    t_code = ticket_cache[tid]
+
+                rec_name = "Admin Test Recipient" if ev_type == "admin_test" else "Ticket Reporter"
+                items.append(
+                    NotificationLogResponse(
+                        id=-int(s["id"]),
+                        ticket_id=tid,
+                        ticket_code=t_code,
+                        event_label=ev_label,
+                        recipient_id=None,
+                        recipient_name=rec_name,
+                        channel="sms",
+                        fallback_reason=None,
+                        recipient_address=str(s.get("recipient_masked") or "***"),
+                        message_body=ev_label,
+                        provider="android_sms_gateway",
+                        status=mapped_status,
+                        provider_response={
+                            "event_type": ev_type,
+                            "attempt_count": int(s.get("attempt_count") or 0),
+                            "gateway_message_id": s.get("gateway_message_id"),
+                            "error": s.get("last_error"),
+                        },
+                        can_resend=False,
+                        sent_at=str(s.get("created_at") or ""),
+                    )
+                )
+
+        # Merge transactional Gmail dispatches (Supply/Budget alerts, OTPs, Invites, Password resets)
+        if channel in (None, "", "email") and not ticket_id:
+            try:
+                email_audits = await self._logs.list_audit_logs(
+                    action="EMAIL_DISPATCHED",
+                    entity_type="notification",
+                    limit=limit,
+                )
+            except Exception:
+                email_audits = []
+
+            for a in email_audits:
+                meta = a.get("metadata") if isinstance(a.get("metadata"), dict) else {}
+                mapped_status = str(meta.get("status") or "sent")
+                if mapped_status not in ("sent", "failed", "mocked"):
+                    mapped_status = "failed"
+                if status and mapped_status != status:
+                    continue
+                subject = str(meta.get("subject") or "Email Notification").strip()
+                items.append(
+                    NotificationLogResponse(
+                        id=-(10_000_000 + int(a["id"])),
+                        ticket_id=None,
+                        ticket_code=None,
+                        event_label=subject,
+                        recipient_id=None,
+                        recipient_name="Email Recipient",
+                        channel="email",
+                        fallback_reason=None,
+                        recipient_address=str(meta.get("recipient_address") or ""),
+                        message_body=subject,
+                        provider=str(meta.get("provider") or "gmail_smtp"),
+                        status=mapped_status,
+                        provider_response={"subject": subject, "error": meta.get("error")},
+                        can_resend=False,
+                        sent_at=str(a.get("created_at") or ""),
+                    )
+                )
+
+        items.sort(key=lambda item: item.sent_at, reverse=True)
+        return items[:limit]
 
     async def resend_notification(
         self,

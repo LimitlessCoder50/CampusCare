@@ -10,6 +10,7 @@ class EmailMessage:
     subject: str
     html_body: str
     text_body: str
+    log_dispatch: bool = True
 
 
 class EmailProvider(Protocol):

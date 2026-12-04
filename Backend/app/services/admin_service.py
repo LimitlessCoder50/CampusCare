@@ -339,6 +339,25 @@ class AdminService:
         )
         failed_notif = sum(1 for n in notif_logs if n.get("status") == "failed")
 
+        seen_sms_keys = {
+            str(n["provider_response"].get("idempotency_key") or "").strip()
+            for n in notif_logs
+            if n.get("channel") == "sms" and isinstance(n.get("provider_response"), dict)
+        }
+        try:
+            sms_rows = await self._logs.list_sms_logs(limit=200)
+        except Exception:
+            sms_rows = []
+        for s in sms_rows:
+            ikey = str(s.get("idempotency_key") or "").strip()
+            if ikey and ikey in seen_sms_keys:
+                continue
+            st = str(s.get("status") or "")
+            if st == "sent":
+                sms_sent += 1
+            elif st == "failed_permanent":
+                failed_notif += 1
+
         open_tickets = (
             status_counts["pending"] + status_counts["in_progress"] + status_counts["on_hold"]
         )

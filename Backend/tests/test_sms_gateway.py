@@ -360,5 +360,122 @@ def test_admin_sms_test_endpoint_rbac_and_dispatch(monkeypatch):
     assert body["gateway_message_id"] == "admin-test-42"
     assert len(sent_payloads) == 1
     assert sent_payloads[0]["json"]["textMessage"]["text"] == "Hello from Admin"
-    assert sent_payloads[0]["json"]["phoneNumbers"] == ["+639071234134"]
+    assert sent_payloads[0]["json"]["phoneNumbers"] == ["+63907****134".replace("****", "1234")]
     assert sent_payloads[0]["json"]["simNumber"] == 2
+
+    # Newly sent Admin Test SMS must appear in Admin Notification Dispatch Logs
+    notif_res = client.get(
+        "/api/v1/logs/notifications",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert notif_res.status_code == 200
+    items = notif_res.json()
+    assert len(items) == 1
+    assert items[0]["channel"] == "sms"
+    assert items[0]["status"] == "sent"
+    assert items[0]["event_label"] == "Admin Test SMS"
+    assert items[0]["recipient_address"] == "+63907****134"
+    assert items[0]["can_resend"] is False
+
+
+def test_admin_notification_logs_merge_sms_and_transactional_gmail_without_duplicates():
+    from app.providers.email.base import EmailMessage
+    from app.providers.email.factory import LoggingEmailProvider
+
+    gw = Phase5FakeSupabaseGateway()
+    gw.tables["sms_logs"] = []
+    _, admin_tok = gw.seed_admin()
+
+    class _StubGmail:
+        name = "gmail_smtp"
+
+        async def send(self, _message: EmailMessage) -> None:
+            return None
+
+    log_repo = LogRepository(gw)  # type: ignore[arg-type]
+    email_provider = LoggingEmailProvider(_StubGmail(), log_repo)
+
+    # 1. Transactional Gmail email (e.g. Supply/Budget alert) is recorded
+    asyncio.run(
+        email_provider.send(
+            EmailMessage(
+                to_email="supply@evsu.edu.ph",
+                subject="New Parts Request PR-2026-0099",
+                html_body="<p>Alert</p>",
+                text_body="Alert",
+            )
+        )
+    )
+    # 2. Failover email (log_dispatch=False) is NOT double-logged as EMAIL_DISPATCHED
+    asyncio.run(
+        email_provider.send(
+            EmailMessage(
+                to_email="tech@evsu.edu.ph",
+                subject="Failover Alert",
+                html_body="<p>Failover</p>",
+                text_body="Failover",
+                log_dispatch=False,
+            )
+        )
+    )
+    # 3. Duplicate ticket_assigned SMS already in notification_logs must not appear twice
+    dup_key = "ticket:t-dup:assigned:m-1"
+    gw.tables["notification_logs"].append(
+        {
+            "id": 50,
+            "ticket_id": "t-dup",
+            "recipient_id": "m-1",
+            "channel": "sms",
+            "fallback_reason": None,
+            "recipient_address": "+63907****134",
+            "message_body": "Ticket reported",
+            "provider": "android_sms_gateway",
+            "status": "sent",
+            "provider_response": {"idempotency_key": dup_key},
+            "sent_at": "2026-12-04T00:01:00+00:00",
+        }
+    )
+    gw.tables["sms_logs"].append(
+        {
+            "id": 99,
+            "idempotency_key": dup_key,
+            "ticket_id": "t-dup",
+            "event_type": "ticket_assigned",
+            "recipient_masked": "+63907****134",
+            "status": "sent",
+            "attempt_count": 1,
+            "gateway_message_id": "gw-dup",
+            "last_error": None,
+            "created_at": "2026-12-04T00:01:00+00:00",
+        }
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_supabase_gateway] = lambda: gw
+    client = TestClient(app)
+
+    all_logs = client.get(
+        "/api/v1/logs/notifications",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert all_logs.status_code == 200
+    rows = all_logs.json()
+    sms_rows = [r for r in rows if r["channel"] == "sms"]
+    email_rows = [r for r in rows if r["channel"] == "email"]
+    assert len(sms_rows) == 1
+    assert sms_rows[0]["id"] == 50
+    assert len(email_rows) == 1
+    assert email_rows[0]["recipient_address"] == "supply@evsu.edu.ph"
+    assert email_rows[0]["event_label"] == "New Parts Request PR-2026-0099"
+    assert email_rows[0]["status"] == "sent"
+    assert email_rows[0]["provider"] == "gmail_smtp"
+    assert email_rows[0]["can_resend"] is False
+
+    # Channel filter ?channel=email returns only transactional Gmail logs
+    only_email = client.get(
+        "/api/v1/logs/notifications?channel=email",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert only_email.status_code == 200
+    assert len(only_email.json()) == 1
+    assert only_email.json()[0]["channel"] == "email"

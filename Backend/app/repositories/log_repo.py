@@ -157,3 +157,19 @@ class LogRepository:
             payload=payload,
         )
         return rows[0] if rows else None
+
+    async def list_sms_logs(
+        self,
+        *,
+        ticket_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        filters: dict[str, str] = {}
+        if ticket_id:
+            filters["ticket_id"] = f"eq.{ticket_id}"
+        return await self._db.select(
+            "sms_logs",
+            filters=filters or None,
+            order="created_at.desc",
+            limit=limit,
+        )

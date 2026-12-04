@@ -90,6 +90,10 @@ function truncateText(text, max = 65) {
 function formatAuditDetails(action, metadata) {
     const m = metadata && typeof metadata === "object" ? metadata : {};
     switch (action) {
+        case "ADMIN_SMS_TEST":
+            return `Test SMS ${m.status || "dispatched"} to ${m.recipient_masked || "recipient"}`;
+        case "EMAIL_DISPATCHED":
+            return `Email ${m.status || "sent"} to ${m.recipient_address || "recipient"}${m.subject ? ` — ${truncateText(m.subject, 55)}` : ""}`;
         case "MAINTENANCE_INVITED":
             return `Invited ${m.email || "technician"}`;
         case "MAINTENANCE_INVITE_RESENT":
@@ -1482,21 +1486,25 @@ async function loadLogs({ silent = false } = {}) {
 
                 const tdTicket = document.createElement("td");
                 tdTicket.className = "fw-bold";
-                tdTicket.textContent = l.ticket_code || l.ticket_id;
+                tdTicket.textContent = l.ticket_code || truncateText(l.event_label || l.ticket_id || "—", 42);
 
                 const tdRec = document.createElement("td");
                 const recName = document.createElement("div");
                 recName.className = "fw-semibold";
-                recName.textContent = l.recipient_name || l.recipient_id;
+                recName.textContent = l.recipient_name || l.recipient_id || (l.channel === "email" ? "Email Recipient" : "SMS Recipient");
                 const recAddr = document.createElement("small");
                 recAddr.className = "text-muted";
                 recAddr.textContent = l.recipient_address;
                 tdRec.append(recName, recAddr);
 
                 const tdCh = document.createElement("td");
-                tdCh.textContent = l.channel === "sms"
-                    ? "Primary SMS"
-                    : `Gmail Failover (${l.fallback_reason || "fallback"})`;
+                if (l.channel === "sms") {
+                    tdCh.textContent = l.event_label ? `SMS (${l.event_label})` : "Primary SMS";
+                } else if (l.channel === "email") {
+                    tdCh.textContent = "Gmail Notification";
+                } else {
+                    tdCh.textContent = `Gmail Failover (${l.fallback_reason || "fallback"})`;
+                }
 
                 const tdProv = document.createElement("td");
                 tdProv.textContent = l.provider;
@@ -1507,20 +1515,27 @@ async function loadLogs({ silent = false } = {}) {
 
                 const tdAct = document.createElement("td");
                 tdAct.className = "text-end";
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "btn-table-act";
-                btn.textContent = "Resend";
-                btn.addEventListener("click", async () => {
-                    try {
-                        await adminService.resendNotification(state.session.accessToken, l.id);
-                        showToast("Notification dispatch retried.", "success");
-                        await loadLogs();
-                    } catch (err) {
-                        showToast(err.message || "Resend failed.", "error");
-                    }
-                });
-                tdAct.appendChild(btn);
+                if (l.can_resend !== false) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "btn-table-act";
+                    btn.textContent = "Resend";
+                    btn.addEventListener("click", async () => {
+                        try {
+                            await adminService.resendNotification(state.session.accessToken, l.id);
+                            showToast("Notification dispatch retried.", "success");
+                            await loadLogs();
+                        } catch (err) {
+                            showToast(err.message || "Resend failed.", "error");
+                        }
+                    });
+                    tdAct.appendChild(btn);
+                } else {
+                    const dash = document.createElement("span");
+                    dash.className = "text-muted small";
+                    dash.textContent = "—";
+                    tdAct.appendChild(dash);
+                }
 
                 tr.append(tdTime, tdTicket, tdRec, tdCh, tdProv, tdSt, tdAct);
                 tbody.appendChild(tr);

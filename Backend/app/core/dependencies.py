@@ -61,8 +61,9 @@ def get_supabase_gateway(
 
 def get_email_provider(
     settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[SupabaseGateway, Depends(get_supabase_gateway)],
 ) -> EmailProvider:
-    return build_email_provider(settings)
+    return build_email_provider(settings, log_repo=LogRepository(db))
 
 
 def get_sms_provider(

@@ -143,7 +143,7 @@ class Phase5FakeSupabaseGateway:
             row.setdefault("ticket_code", f"EVSU-2026-{self._ticket_seq:04d}")
             row.setdefault("created_at", now_iso)
             row.setdefault("updated_at", now_iso)
-        elif table in ("ticket_updates", "audit_logs", "maintenance_specialties", "notification_logs"):
+        elif table in ("ticket_updates", "audit_logs", "maintenance_specialties", "notification_logs", "sms_logs"):
             row["id"] = self._auto_id
             self._auto_id += 1
             row.setdefault("created_at", now_iso)
