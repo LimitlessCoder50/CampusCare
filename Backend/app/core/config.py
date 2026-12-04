@@ -40,11 +40,14 @@ class Settings(BaseSettings):
     supabase_jwt_secret: str = ""
 
     # Email / SMTP
-    email_provider: str = "console"  # console | gmail_smtp
+    email_provider: str = "console"  # console | gmail_smtp | smtp | brevo
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
     smtp_user: str = ""
+    smtp_pass: str = ""
     smtp_app_password: str = ""
+    mail_from: str = ""
+    smtp_from: str = ""
     smtp_from_name: str = "CampusCare EVSU-OC"
 
     # SMS (pluggable for Phase 3 + Local Android SMS Gateway)
@@ -88,6 +91,14 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def resolved_smtp_password(self) -> str:
+        return (self.smtp_pass or self.smtp_app_password or "").strip()
+
+    @property
+    def resolved_mail_from(self) -> str:
+        return (self.mail_from or self.smtp_from or self.smtp_user or "").strip()
 
 
 def _env_file_signature() -> tuple[int, int]:

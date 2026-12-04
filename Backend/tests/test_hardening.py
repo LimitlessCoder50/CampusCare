@@ -537,3 +537,67 @@ def test_complete_school_id_and_logout_invalidate_actor_cache(hardened_env):
         assert cache_key not in _ACTOR_CACHE
     finally:
         _ACTOR_CACHE.pop(cache_key, None)
+
+
+def test_smtp_provider_supports_brevo_port_2525_smtp_pass_and_mail_from(monkeypatch):
+    import asyncio
+    import smtplib
+    from app.providers.email.base import EmailMessage
+    from app.providers.email.factory import build_email_provider
+
+    calls: list[dict] = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            calls.append({"init": (host, port, timeout)})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def ehlo(self):
+            calls.append({"ehlo": True})
+
+        def starttls(self):
+            calls.append({"starttls": True})
+
+        def login(self, user, password):
+            calls.append({"login": (user, password)})
+
+        def send_message(self, mime):
+            calls.append({"from": mime["From"], "to": mime["To"], "subject": mime["Subject"]})
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+
+    brevo_settings = Settings(
+        email_provider="brevo",
+        smtp_host="smtp-relay.brevo.com",
+        smtp_port=2525,
+        smtp_user="9abc123@smtp-brevo.com",
+        smtp_pass="xsmtpsib-test-key",
+        mail_from="verified.sender@gmail.com",
+        smtp_from_name="CampusCare EVSU-OC",
+    )
+    provider = build_email_provider(brevo_settings)
+    asyncio.run(
+        provider.send(
+            EmailMessage(
+                to_email="student@evsu.edu.ph",
+                subject="Test Brevo SMTP",
+                html_body="<p>Hi</p>",
+                text_body="Hi",
+            )
+        )
+    )
+    assert calls[0]["init"] == ("smtp-relay.brevo.com", 2525, 15)
+    assert {"starttls": True} in calls
+    assert {"login": ("9abc123@smtp-brevo.com", "xsmtpsib-test-key")} in calls
+    sent = next(c for c in calls if "from" in c)
+    assert sent["from"] == "CampusCare EVSU-OC <verified.sender@gmail.com>"
+    assert sent["to"] == "student@evsu.edu.ph"
+
+    # Fallback order: SMTP_FROM if MAIL_FROM is unset, then SMTP_USER if both unset
+    assert Settings(smtp_user="u@smtp-brevo.com", smtp_from="alt@gmail.com").resolved_mail_from == "alt@gmail.com"
+    assert Settings(smtp_user="u@gmail.com").resolved_mail_from == "u@gmail.com"

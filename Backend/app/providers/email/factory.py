@@ -54,7 +54,9 @@ class LoggingEmailProvider:
 def build_email_provider(settings: Settings, *, log_repo: Any = None) -> EmailProvider:
     provider = settings.email_provider.strip().lower()
     inner: EmailProvider = (
-        GmailSMTPProvider(settings) if provider == "gmail_smtp" else ConsoleEmailProvider()
+        GmailSMTPProvider(settings)
+        if provider in ("gmail_smtp", "smtp", "brevo")
+        else ConsoleEmailProvider()
     )
     if log_repo is not None:
         return LoggingEmailProvider(inner, log_repo)
