@@ -2110,43 +2110,31 @@ class SupplyService:
         if not payload.supplier_contact or len(payload.supplier_contact) < 5:
             raise ValidationError("Contact number is required when receiving this item.", code="ARRIVAL_DETAILS_REQUIRED")
 
-        # Standalone Supply Office asset arrival -> auto-register Unassigned asset(s) in Assets & Warranty
+        # Standalone Supply Office asset arrival -> auto-register ONE single bulk asset tag in Assets & Warranty
         if is_direct:
             cat_map, existing_assets = await asyncio.gather(
                 self._categories.list_all_map(),
                 self._supply.list_asset_tags(),
             )
             cat_id = int(req["category_id"]) if req.get("category_id") else next(iter(cat_map.keys()), 1)
-            existing_copy = list(existing_assets)
-            asset_tags: list[str] = []
-            for _ in range(qty):
-                tag = self._next_asset_tag_from_existing(existing_copy)
-                asset_tags.append(tag)
-                existing_copy.append({"asset_tag": tag})
-
-            created_assets = await asyncio.gather(
-                *(
-                    self._supply.create_asset(
-                        {
-                            "asset_tag": tag,
-                            "name": req["item_name"],
-                            "brand": payload.brand,
-                            "category_id": cat_id,
-                            "department_id": None,
-                            "building": "Supply Office",
-                            "room": "Stockroom",
-                            "serial_number": None,
-                            "supplier": payload.supplier,
-                            "supplier_contact": payload.supplier_contact,
-                            "purchase_date": today_iso,
-                            "warranty_expires_at": payload.warranty_expires_at,
-                            "status": "active",
-                        }
-                    )
-                    for tag in asset_tags
-                )
+            asset_tag = self._next_asset_tag_from_existing(existing_assets)
+            first_asset = await self._supply.create_asset(
+                {
+                    "asset_tag": asset_tag,
+                    "name": req["item_name"],
+                    "brand": payload.brand,
+                    "category_id": cat_id,
+                    "department_id": None,
+                    "building": "Supply Office",
+                    "room": "Stockroom",
+                    "serial_number": None,
+                    "supplier": payload.supplier,
+                    "supplier_contact": payload.supplier_contact,
+                    "purchase_date": today_iso,
+                    "warranty_expires_at": payload.warranty_expires_at,
+                    "status": "active",
+                }
             )
-            first_asset = created_assets[0]
             linked_asset_id = str(first_asset["id"])
             updated, *_ = await asyncio.gather(
                 self._supply.update_parts_request(
@@ -2159,21 +2147,19 @@ class SupplyService:
                         "asset_id": linked_asset_id,
                     },
                 ),
-                *(
-                    self._audit.record(
-                        actor_id=supply_actor.id,
-                        actor_role="supply_office",
-                        action="ASSET_REGISTERED",
-                        entity_type="asset",
-                        entity_id=str(a["id"]),
-                        metadata={
-                            "asset_tag": a["asset_tag"],
-                            "name": a["name"],
-                            "from_request": req["request_code"],
-                        },
-                        ip_address=ip_address,
-                    )
-                    for a in created_assets
+                self._audit.record(
+                    actor_id=supply_actor.id,
+                    actor_role="supply_office",
+                    action="ASSET_REGISTERED",
+                    entity_type="asset",
+                    entity_id=linked_asset_id,
+                    metadata={
+                        "asset_tag": first_asset["asset_tag"],
+                        "name": first_asset["name"],
+                        "quantity": qty,
+                        "from_request": req["request_code"],
+                    },
+                    ip_address=ip_address,
                 ),
                 self._audit.record(
                     actor_id=supply_actor.id,
@@ -2184,12 +2170,13 @@ class SupplyService:
                     metadata={
                         "request_code": req["request_code"],
                         "item_name": req["item_name"],
+                        "quantity": qty,
                         "brand": payload.brand,
                         "supplier": payload.supplier,
                         "supplier_contact": payload.supplier_contact,
                         "warranty_expires_at": payload.warranty_expires_at,
                         "asset_id": linked_asset_id,
-                        "registered_count": len(created_assets),
+                        "registered_count": 1,
                         "is_direct_request": True,
                     },
                     ip_address=ip_address,

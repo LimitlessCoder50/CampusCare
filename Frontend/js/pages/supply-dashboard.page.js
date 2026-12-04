@@ -1466,6 +1466,15 @@ function resolveTypedIssueAsset(rawValue) {
     return exactMatches.length === 1 ? exactMatches[0] : null;
 }
 
+function isStockroomAsset(a) {
+    if (!a) return false;
+    if (!a.building && !a.room) return true;
+    return (
+        String(a.building || "").trim().toLowerCase() === "supply office" &&
+        String(a.room || "").trim().toLowerCase() === "stockroom"
+    );
+}
+
 function renderIssueAssetSuggestions(query = "") {
     const box = document.getElementById("issueAssetSuggestions");
     if (!box) return;
@@ -1483,8 +1492,21 @@ function renderIssueAssetSuggestions(query = "") {
             );
         })
         .sort((a, b) => {
-            const aInStockroom = !a.building && !a.room ? 0 : 1;
-            const bInStockroom = !b.building && !b.room ? 0 : 1;
+            if (term) {
+                const aDirect =
+                    String(a.name || "").toLowerCase().includes(term) ||
+                    String(a.asset_tag || "").toLowerCase().includes(term)
+                        ? 0
+                        : 1;
+                const bDirect =
+                    String(b.name || "").toLowerCase().includes(term) ||
+                    String(b.asset_tag || "").toLowerCase().includes(term)
+                        ? 0
+                        : 1;
+                if (aDirect !== bDirect) return aDirect - bDirect;
+            }
+            const aInStockroom = isStockroomAsset(a) ? 0 : 1;
+            const bInStockroom = isStockroomAsset(b) ? 0 : 1;
             if (aInStockroom !== bInStockroom) return aInStockroom - bInStockroom;
             return String(a.asset_tag || "").localeCompare(String(b.asset_tag || ""));
         });
@@ -1496,20 +1518,19 @@ function renderIssueAssetSuggestions(query = "") {
         return;
     }
 
-    const exactTagTyped = matches.some((a) => String(a.asset_tag || "").toLowerCase() === term);
+    const exactTagTyped = Boolean(term) && matches.some((a) => String(a.asset_tag || "").toLowerCase() === term);
     const deduped = [];
-    const seenStockKeys = new Map();
+    const seenGroupKeys = new Map();
     matches.forEach((a) => {
-        const isStockroom = !a.building && !a.room;
-        if (!exactTagTyped && isStockroom) {
+        if (!exactTagTyped) {
             const key = buildAssetGroupKey(a);
-            const existing = seenStockKeys.get(key);
+            const existing = seenGroupKeys.get(key);
             if (existing) {
                 existing.count += 1;
                 return;
             }
             const entry = { asset: a, count: 1 };
-            seenStockKeys.set(key, entry);
+            seenGroupKeys.set(key, entry);
             deduped.push(entry);
         } else {
             deduped.push({ asset: a, count: 1 });
@@ -1520,10 +1541,11 @@ function renderIssueAssetSuggestions(query = "") {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "list-group-item list-group-item-action py-2 px-3 small d-flex justify-content-between align-items-center gap-2";
-        const isStockroom = !a.building && !a.room;
-        const locLabel = isStockroom
-            ? (count > 1 ? `Stockroom · ${count} avail` : "Stockroom")
+        const isStockroom = isStockroomAsset(a);
+        const baseLoc = isStockroom
+            ? "Supply Office · Stockroom"
             : [a.building, a.room].filter(Boolean).join(" · ");
+        const locLabel = count > 1 ? `${baseLoc} (${count})` : baseLoc;
         const locCls = isStockroom ? "text-bg-success-subtle text-success-emphasis border" : "text-bg-light border";
         btn.innerHTML = `
             <span class="text-truncate"><strong>${escapeHtml(a.asset_tag)}</strong> · ${escapeHtml(a.name)}</span>
@@ -1555,7 +1577,7 @@ function openIssueModal(req) {
     const partInput = document.getElementById("issuePartInput");
     partInput.classList.remove("is-invalid");
     if (partWrap) partWrap.hidden = false;
-    if (partLabel) partLabel.textContent = "Spare Part from Inventory (Optional)";
+    if (partLabel) partLabel.textContent = "Spare Part from Inventory";
     const prelinked = req.spare_part_id
         ? state.parts.find((p) => String(p.id) === String(req.spare_part_id))
         : null;
@@ -1567,8 +1589,8 @@ function openIssueModal(req) {
     const assetLabel = document.getElementById("issueAssetLabel");
     const assetInput = document.getElementById("issueAssetInput");
     assetInput?.classList.remove("is-invalid");
-    if (assetLabel) assetLabel.textContent = "Link Campus Asset (Optional)";
-    if (assetInput) assetInput.placeholder = "Type asset tag or asset name (optional)...";
+    if (assetLabel) assetLabel.textContent = "Link Campus Asset";
+    if (assetInput) assetInput.placeholder = "Type asset tag or asset name...";
     const prelinkedAsset = req.asset_id
         ? getAvailableInventoryAssets().find((a) => String(a.id) === String(req.asset_id))
         : null;

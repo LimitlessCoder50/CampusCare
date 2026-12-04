@@ -1128,7 +1128,7 @@ def test_supply_direct_stock_and_asset_requests_without_ticket():
     assert created_part["unit"] == "boxes"
     assert created_part["unit_cost"] == 400.0
 
-    # 3) Direct standalone Campus Asset request (qty=2) -> declines then resubmits -> registers 2 Unassigned assets
+    # 3) Direct standalone Campus Asset request (qty=2) -> declines then resubmits -> registers 1 single bulk asset tag
     asset_req = client.post(
         "/api/v1/supply/requests",
         headers={"Authorization": f"Bearer {supply_tok}"},
@@ -1192,7 +1192,7 @@ def test_supply_direct_stock_and_asset_requests_without_ticket():
         a for a in client.get("/api/v1/supply/assets", headers={"Authorization": f"Bearer {supply_tok}"}).json()
         if a["name"] == "Standby UPS 1500VA"
     ]
-    assert len(ups_assets) == 2
+    assert len(ups_assets) == 1
     assert all(a["department_id"] is None and a["department_name"] == "Supply Office (Unassigned)" for a in ups_assets)
     assert all(a["brand"] == "APC" and a["warranty_expires_at"] == future_exp for a in ups_assets)
 
