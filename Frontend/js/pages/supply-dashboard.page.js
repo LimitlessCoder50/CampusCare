@@ -1103,6 +1103,21 @@ async function loadInventory({ silent = false } = {}) {
     }
 }
 
+function buildAssetGroupKey(a) {
+    return [
+        String(a.name || "").trim().toLowerCase(),
+        String(a.brand || "").trim().toLowerCase(),
+        String(a.department_id ?? ""),
+        String(a.building || "").trim().toLowerCase(),
+        String(a.room || "").trim().toLowerCase(),
+        String(a.supplier || "").trim().toLowerCase(),
+        String(a.supplier_contact || "").trim().toLowerCase(),
+        String(a.warranty_status || "none"),
+        String(a.warranty_expires_at || ""),
+        String(a.status || "active"),
+    ].join("|");
+}
+
 function renderAssetsTable(assets) {
     const tbody = document.getElementById("assetsTableBody");
     if (!tbody) return;
@@ -1111,19 +1126,48 @@ function renderAssetsTable(assets) {
         tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-3">No assets found.</td></tr>`;
         return;
     }
+
+    const groups = [];
+    const groupMap = new Map();
     assets.forEach((a) => {
+        const key = buildAssetGroupKey(a);
+        let grp = groupMap.get(key);
+        if (!grp) {
+            grp = [];
+            groupMap.set(key, grp);
+            groups.push(grp);
+        }
+        grp.push(a);
+    });
+
+    groups.forEach((grp) => {
+        grp.sort((x, y) => String(x.asset_tag || "").localeCompare(String(y.asset_tag || "")));
+        const a = grp[0];
+        const isCombined = grp.length > 1;
         const wm = WARRANTY_META[a.warranty_status] || WARRANTY_META.none;
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td class="fw-semibold"></td>
+            <td class="fw-semibold asset-tag-cell"></td>
             <td><div class="fw-semibold asset-name-cell"></div><div class="text-muted asset-brand-cell" style="font-size:0.75rem;"></div></td>
             <td></td>
             <td></td>
             <td><div class="asset-seller-cell"></div><div class="text-muted asset-contact-cell" style="font-size:0.75rem;"></div></td>
             <td><span class="badge rounded-pill ${wm.cls}">${wm.label}</span><div class="text-muted" style="font-size:0.72rem;">${escapeHtml(a.warranty_expires_at || "")}</div></td>
-            <td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary act-edit">Edit</button></td>
+            <td class="text-end asset-act-cell"></td>
         `;
-        tr.children[0].textContent = a.asset_tag;
+
+        const tagCell = tr.querySelector(".asset-tag-cell");
+        if (isCombined) {
+            const firstTag = grp[0].asset_tag;
+            const lastTag = grp[grp.length - 1].asset_tag;
+            tagCell.innerHTML = `
+                <div>${escapeHtml(firstTag)} – ${escapeHtml(lastTag)}</div>
+                <span class="badge text-bg-primary-subtle text-primary-emphasis border mt-1">${grp.length} units</span>
+            `;
+        } else {
+            tagCell.textContent = a.asset_tag;
+        }
+
         tr.querySelector(".asset-name-cell").textContent = a.name;
         tr.querySelector(".asset-brand-cell").textContent = a.brand || "";
         tr.children[2].textContent = a.department_name || "Supply Office (Unassigned)";
@@ -1131,14 +1175,61 @@ function renderAssetsTable(assets) {
             tr.children[2].className = "text-muted fst-italic";
         }
         const locParts = [a.building, a.room].filter(Boolean);
-        tr.children[3].textContent = locParts.length ? locParts.join(" · ") : "Supply Office (Stockroom)";
+        tr.children[3].textContent = locParts.length ? locParts.join(" · ") : "Supply Office · Stockroom";
         if (!locParts.length) {
             tr.children[3].className = "text-muted fst-italic";
         }
         tr.querySelector(".asset-seller-cell").textContent = a.supplier || "—";
         tr.querySelector(".asset-contact-cell").textContent = a.supplier_contact || "";
-        tr.querySelector(".act-edit").onclick = () => openAssetModal(a);
+
+        const actCell = tr.querySelector(".asset-act-cell");
+        if (!isCombined) {
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "btn btn-sm btn-outline-secondary act-edit";
+            editBtn.textContent = "Edit";
+            editBtn.onclick = () => openAssetModal(a);
+            actCell.appendChild(editBtn);
+            tbody.appendChild(tr);
+            return;
+        }
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "btn btn-sm btn-outline-secondary";
+        toggleBtn.textContent = `Units (${grp.length})`;
+        actCell.appendChild(toggleBtn);
         tbody.appendChild(tr);
+
+        const subRows = grp.map((unit) => {
+            const subTr = document.createElement("tr");
+            subTr.className = "table-light";
+            subTr.hidden = true;
+            subTr.innerHTML = `
+                <td class="ps-4 small fw-semibold text-muted"></td>
+                <td class="small"></td>
+                <td class="small text-muted fst-italic"></td>
+                <td class="small text-muted fst-italic"></td>
+                <td class="small text-muted"></td>
+                <td><span class="badge rounded-pill ${wm.cls}">${wm.label}</span></td>
+                <td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 act-edit">Edit</button></td>
+            `;
+            subTr.children[0].textContent = unit.asset_tag;
+            subTr.children[1].textContent = unit.brand ? `${unit.name} (${unit.brand})` : unit.name;
+            subTr.children[2].textContent = unit.department_name || "Supply Office (Unassigned)";
+            subTr.children[3].textContent = locParts.length ? locParts.join(" · ") : "Supply Office · Stockroom";
+            subTr.children[4].textContent = unit.supplier || "—";
+            subTr.querySelector(".act-edit").onclick = () => openAssetModal(unit);
+            tbody.appendChild(subTr);
+            return subTr;
+        });
+
+        let expanded = false;
+        toggleBtn.addEventListener("click", () => {
+            expanded = !expanded;
+            subRows.forEach((r) => { r.hidden = !expanded; });
+            toggleBtn.textContent = expanded ? "Hide" : `Units (${grp.length})`;
+        });
     });
 }
 
@@ -1445,12 +1536,35 @@ function renderIssueAssetSuggestions(query = "") {
         return;
     }
 
-    matches.slice(0, 3).forEach((a) => {
+    const exactTagTyped = matches.some((a) => String(a.asset_tag || "").toLowerCase() === term);
+    const deduped = [];
+    const seenStockKeys = new Map();
+    matches.forEach((a) => {
+        const isStockroom = !a.building && !a.room;
+        if (!exactTagTyped && isStockroom) {
+            const key = buildAssetGroupKey(a);
+            const existing = seenStockKeys.get(key);
+            if (existing) {
+                existing.count += 1;
+                return;
+            }
+            const entry = { asset: a, count: 1 };
+            seenStockKeys.set(key, entry);
+            deduped.push(entry);
+        } else {
+            deduped.push({ asset: a, count: 1 });
+        }
+    });
+
+    deduped.slice(0, 3).forEach(({ asset: a, count }) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "list-group-item list-group-item-action py-2 px-3 small d-flex justify-content-between align-items-center gap-2";
-        const locLabel = [a.building, a.room].filter(Boolean).join(" · ") || "Stockroom";
-        const locCls = !a.building && !a.room ? "text-bg-success-subtle text-success-emphasis border" : "text-bg-light border";
+        const isStockroom = !a.building && !a.room;
+        const locLabel = isStockroom
+            ? (count > 1 ? `Stockroom · ${count} avail` : "Stockroom")
+            : [a.building, a.room].filter(Boolean).join(" · ");
+        const locCls = isStockroom ? "text-bg-success-subtle text-success-emphasis border" : "text-bg-light border";
         btn.innerHTML = `
             <span class="text-truncate"><strong>${escapeHtml(a.asset_tag)}</strong> · ${escapeHtml(a.name)}</span>
             <span class="badge ${locCls} flex-shrink-0">${escapeHtml(locLabel)}</span>
@@ -1475,9 +1589,17 @@ function openIssueModal(req) {
     state.activeRequest = req;
     hideFeedback("issueFormFeedback");
     document.getElementById("issueSummaryText").textContent = `${req.request_code}: ${req.quantity}x ${req.item_name} for ${req.ticket_code}`;
+    const isAssetReplacement = req.request_type === "asset_replacement";
+
+    const partWrap = document.getElementById("issuePartPickerWrap");
+    const partLabel = document.getElementById("issuePartLabel");
     const partInput = document.getElementById("issuePartInput");
     partInput.classList.remove("is-invalid");
-    const prelinked = req.spare_part_id
+    if (partWrap) partWrap.hidden = isAssetReplacement;
+    if (partLabel) {
+        partLabel.textContent = "Spare Part from Inventory (Deducts Stock)";
+    }
+    const prelinked = !isAssetReplacement && req.spare_part_id
         ? state.parts.find((p) => String(p.id) === String(req.spare_part_id))
         : null;
     state.issueSelectedPartId = prelinked ? prelinked.id : null;
@@ -1485,8 +1607,19 @@ function openIssueModal(req) {
     const suggestionsBox = document.getElementById("issuePartSuggestions");
     if (suggestionsBox) suggestionsBox.hidden = true;
 
+    const assetLabel = document.getElementById("issueAssetLabel");
     const assetInput = document.getElementById("issueAssetInput");
     assetInput?.classList.remove("is-invalid");
+    if (assetLabel) {
+        assetLabel.textContent = isAssetReplacement
+            ? "Campus Asset from Inventory *"
+            : "Link Campus Asset (Optional)";
+    }
+    if (assetInput) {
+        assetInput.placeholder = isAssetReplacement
+            ? "Type asset tag or asset name..."
+            : "Type asset tag or asset name (optional)...";
+    }
     const prelinkedAsset = req.asset_id
         ? getAvailableInventoryAssets().find((a) => String(a.id) === String(req.asset_id))
         : null;
@@ -1925,31 +2058,15 @@ function initHandlers() {
         issuePartInput?.classList.remove("is-invalid");
         issueAssetInput?.classList.remove("is-invalid");
 
-        const typedPart = issuePartInput?.value.trim() || "";
-        const matchedPart = resolveTypedIssuePart(typedPart);
-        const requiresInventoryPart = state.activeRequest.status === "pending_supply" || Boolean(typedPart);
-        if (requiresInventoryPart && !matchedPart) {
+        const isAssetReplacement = state.activeRequest.request_type === "asset_replacement";
+        const typedPart = isAssetReplacement ? "" : (issuePartInput?.value.trim() || "");
+        const matchedPart = typedPart ? resolveTypedIssuePart(typedPart) : null;
+        if (typedPart && !matchedPart) {
             issuePartInput?.classList.add("is-invalid");
             issuePartInput?.focus();
             showFeedback(
                 "issueFormFeedback",
-                typedPart
-                    ? "Part does not exist in inventory. Please select an existing part from the suggestions."
-                    : "Please type and select an existing spare part from inventory.",
-                "error"
-            );
-            return;
-        }
-        if (
-            matchedPart &&
-            state.activeRequest.status === "pending_supply" &&
-            Number(matchedPart.quantity_on_hand || 0) < Number(state.activeRequest.quantity || 1)
-        ) {
-            issuePartInput?.classList.add("is-invalid");
-            issuePartInput?.focus();
-            showFeedback(
-                "issueFormFeedback",
-                `Insufficient stock for ${matchedPart.sku} (${matchedPart.quantity_on_hand} available, ${state.activeRequest.quantity} requested).`,
+                "Part does not exist in inventory. Please select an existing part from the suggestions.",
                 "error"
             );
             return;
@@ -1962,7 +2079,46 @@ function initHandlers() {
             issueAssetInput?.focus();
             showFeedback(
                 "issueFormFeedback",
-                "Asset does not exist in inventory. Please select an existing asset from the suggestions or leave blank.",
+                isAssetReplacement
+                    ? "Asset does not exist in inventory. Please select an existing campus asset from the suggestions."
+                    : "Asset does not exist in inventory. Please select an existing asset from the suggestions or leave blank.",
+                "error"
+            );
+            return;
+        }
+
+        if (state.activeRequest.status === "pending_supply") {
+            if (isAssetReplacement && !matchedAsset) {
+                issueAssetInput?.classList.add("is-invalid");
+                issueAssetInput?.focus();
+                showFeedback(
+                    "issueFormFeedback",
+                    "Please type and select an existing campus asset from inventory.",
+                    "error"
+                );
+                return;
+            }
+            if (!isAssetReplacement && !matchedPart && !matchedAsset) {
+                issuePartInput?.classList.add("is-invalid");
+                issuePartInput?.focus();
+                showFeedback(
+                    "issueFormFeedback",
+                    "Please select an existing spare part or campus asset from inventory.",
+                    "error"
+                );
+                return;
+            }
+        }
+        if (
+            matchedPart &&
+            state.activeRequest.status === "pending_supply" &&
+            Number(matchedPart.quantity_on_hand || 0) < Number(state.activeRequest.quantity || 1)
+        ) {
+            issuePartInput?.classList.add("is-invalid");
+            issuePartInput?.focus();
+            showFeedback(
+                "issueFormFeedback",
+                `Insufficient stock for ${matchedPart.sku} (${matchedPart.quantity_on_hand} available, ${state.activeRequest.quantity} requested).`,
                 "error"
             );
             return;

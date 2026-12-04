@@ -1481,3 +1481,91 @@ def test_multi_item_batch_request_independent_fulfillment_and_smart_resume():
     assert det_final.json()["status"] == "in_progress"
 
 
+def test_issue_pending_supply_request_with_asset_only_without_spare_part():
+    client, gw, email_prov = _build_env()
+    admin_tok = gw.seed_admin()
+    user_tok = gw.seed_user()
+    _, tech_tok = gw.seed_tech(category_ids=[1])
+    supply_tok = _invite_and_activate_office(client, email_prov, admin_tok, "supply_office", "sup.asset@evsu.edu.ph")
+
+    # Register an unassigned LED Bulb in Stockroom
+    asset_res = client.post(
+        "/api/v1/supply/assets",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "asset_tag": "EVSU-AST-0002",
+            "name": "LED Bulb",
+            "brand": "FireFly",
+            "category_id": 1,
+            "supplier": "Octagon",
+            "supplier_contact": "092716273627",
+        },
+    )
+    assert asset_res.status_code == 201
+    asset_id = asset_res.json()["id"]
+
+    # Reporter files ticket -> Maintenance claims -> requests Asset Replacement (no spare part)
+    t_res = client.post(
+        "/api/v1/tickets",
+        headers={"Authorization": f"Bearer {user_tok}"},
+        data={
+            "category_id": "1",
+            "building": "IT Building",
+            "room": "Room 201",
+            "asset": "Bulb",
+            "description": "Bulb burned out completely.",
+        },
+        files={"photo": ("bulb.png", _make_png(), "image/png")},
+    )
+    assert t_res.status_code == 201
+    tid = t_res.json()["id"]
+    assert client.post(f"/api/v1/maintenance/tickets/{tid}/claim", headers={"Authorization": f"Bearer {tech_tok}"}).status_code == 200
+
+    pr_res = client.post(
+        f"/api/v1/maintenance/tickets/{tid}/parts-requests",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+        json={
+            "request_type": "asset_replacement",
+            "item_name": "Bulb",
+            "quantity": 1,
+            "justification": "Needs direct bulb replacement from stockroom.",
+        },
+    )
+    assert pr_res.status_code == 201
+    req_id = pr_res.json()["id"]
+
+    # Issuing with neither spare_part_id nor asset_id fails with ASSET_REQUIRED
+    empty_issue = client.post(
+        f"/api/v1/supply/requests/{req_id}/issue",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={},
+    )
+    assert empty_issue.status_code == 422
+    assert empty_issue.json()["error"]["code"] == "ASSET_REQUIRED"
+
+    # Issuing with a nonexistent asset_id fails cleanly (404)
+    missing_asset = client.post(
+        f"/api/v1/supply/requests/{req_id}/issue",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"asset_id": "nonexistent-asset-id"},
+    )
+    assert missing_asset.status_code == 404
+    assert missing_asset.json()["error"]["code"] == "ASSET_NOT_FOUND"
+
+    # Issuing with ONLY asset_id (no spare_part_id) succeeds and moves asset to ticket location
+    ok_issue = client.post(
+        f"/api/v1/supply/requests/{req_id}/issue",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"asset_id": asset_id, "supply_remarks": "Issued LED Bulb from stockroom."},
+    )
+    assert ok_issue.status_code == 200
+    assert ok_issue.json()["status"] == "issued"
+    assert ok_issue.json()["asset_id"] == asset_id
+    assert ok_issue.json()["spare_part_id"] is None
+
+    updated_assets = client.get("/api/v1/supply/assets", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+    moved = next(a for a in updated_assets if a["id"] == asset_id)
+    assert moved["building"] == "IT Building"
+    assert moved["room"] == "Room 201"
+
+

@@ -1327,12 +1327,15 @@ class SupplyService:
         ip_address: str | None = None,
         background_tasks: BackgroundTasks | None = None,
     ) -> PartsRequestSummary:
-        req, payload_part = await asyncio.gather(
+        req, payload_part, payload_asset = await asyncio.gather(
             self._supply.get_parts_request_enriched(request_id),
             self._supply.get_part_by_id(payload.spare_part_id) if payload.spare_part_id else asyncio.sleep(0, result=None),
+            self._supply.get_asset_by_id(payload.asset_id) if payload.asset_id else asyncio.sleep(0, result=None),
         )
         if not req:
             raise NotFoundError("Parts request not found.", code="PARTS_REQUEST_NOT_FOUND")
+        if payload.asset_id and not payload_asset:
+            raise NotFoundError("Selected asset does not exist in inventory.", code="ASSET_NOT_FOUND")
         if not req.get("ticket_id"):
             raise ValidationError(
                 "Direct Supply stock requests are automatically stocked upon arrival and do not require Maintenance issuance.",
@@ -1352,27 +1355,33 @@ class SupplyService:
 
         updated_part: dict[str, Any] | None = None
         if req.get("status") == "pending_supply":
-            if not part_id:
+            if not part_id and not asset_id:
+                if req.get("request_type") == "asset_replacement":
+                    raise ValidationError(
+                        "Please select an existing campus asset from inventory before issuing.",
+                        code="ASSET_REQUIRED",
+                    )
                 raise ValidationError(
-                    "Please select an existing spare part from inventory before issuing.",
+                    "Please select an existing spare part or campus asset from inventory before issuing.",
                     code="SPARE_PART_REQUIRED",
                 )
-            existing_part = (
-                payload_part
-                if payload.spare_part_id
-                else (emb_part if emb_part and str(emb_part.get("id")) == part_id else await self._supply.get_part_by_id(part_id))
-            )
-            if not existing_part:
-                raise NotFoundError(
-                    "Selected spare part does not exist in inventory.",
-                    code="PART_NOT_FOUND",
+            if part_id:
+                existing_part = (
+                    payload_part
+                    if payload.spare_part_id
+                    else (emb_part if emb_part and str(emb_part.get("id")) == part_id else await self._supply.get_part_by_id(part_id))
                 )
-            updated_part = await self._supply.deduct_stock_atomic(part_id, qty, current_row=existing_part)
-            if not updated_part:
-                raise ValidationError(
-                    "Insufficient spare parts stock on hand to issue this request.",
-                    code="INSUFFICIENT_STOCK",
-                )
+                if not existing_part:
+                    raise NotFoundError(
+                        "Selected spare part does not exist in inventory.",
+                        code="PART_NOT_FOUND",
+                    )
+                updated_part = await self._supply.deduct_stock_atomic(part_id, qty, current_row=existing_part)
+                if not updated_part:
+                    raise ValidationError(
+                        "Insufficient spare parts stock on hand to issue this request.",
+                        code="INSUFFICIENT_STOCK",
+                    )
         elif part_id:
             existing_part = (
                 payload_part
