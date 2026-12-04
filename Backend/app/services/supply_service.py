@@ -72,6 +72,48 @@ def _category_sku_prefix(category_name: str) -> str:
     return first[:4]
 
 
+_ASSET_QTY_MARKER = "@@QTY:"
+
+
+def _parse_asset_serial_and_qty(raw_serial: str | None) -> tuple[str | None, int]:
+    if not raw_serial:
+        return None, 1
+    text = str(raw_serial)
+    if _ASSET_QTY_MARKER in text:
+        head, tail = text.rsplit(_ASSET_QTY_MARKER, 1)
+        try:
+            qty = max(1, int(tail.strip()))
+        except ValueError:
+            qty = 1
+        clean_serial = head.strip() or None
+        return clean_serial, qty
+    return text.strip() or None, 1
+
+
+def _encode_asset_serial_and_qty(serial: str | None, qty: int) -> str | None:
+    clean_serial, _ = _parse_asset_serial_and_qty(serial)
+    safe_qty = max(1, int(qty or 1))
+    if safe_qty <= 1:
+        return clean_serial
+    return f"{clean_serial}{_ASSET_QTY_MARKER}{safe_qty}" if clean_serial else f"{_ASSET_QTY_MARKER}{safe_qty}"
+
+
+def _is_stockroom_asset_row(row: dict[str, Any]) -> bool:
+    bldg = str(row.get("building") or "").strip().lower()
+    rm = str(row.get("room") or "").strip().lower()
+    return (not bldg and not rm) or (bldg == "supply office" and rm == "stockroom")
+
+
+def _asset_identity_key(row: dict[str, Any]) -> tuple[str, str, int, str, str]:
+    return (
+        str(row.get("name") or "").strip().lower(),
+        str(row.get("brand") or "").strip().lower(),
+        int(row.get("category_id") or 0),
+        str(row.get("supplier") or "").strip().lower(),
+        str(row.get("warranty_expires_at") or "")[:10],
+    )
+
+
 def compute_warranty_status(warranty_expires_at: str | None) -> WarrantyStatus:
     if not warranty_expires_at:
         return "none"
@@ -165,6 +207,7 @@ class SupplyService:
             else "Supply Office (Unassigned)"
         )
         warranty_exp = str(row["warranty_expires_at"])[:10] if row.get("warranty_expires_at") else None
+        clean_serial, asset_qty = _parse_asset_serial_and_qty(row.get("serial_number"))
         return AssetResponse(
             id=str(row["id"]),
             asset_tag=row["asset_tag"],
@@ -176,7 +219,8 @@ class SupplyService:
             department_name=dept_name,
             building=row.get("building"),
             room=row.get("room"),
-            serial_number=row.get("serial_number"),
+            serial_number=clean_serial,
+            quantity=asset_qty,
             supplier=row.get("supplier"),
             supplier_contact=row.get("supplier_contact"),
             purchase_date=str(row["purchase_date"])[:10] if row.get("purchase_date") else None,
@@ -935,6 +979,9 @@ class SupplyService:
         ):
             if key in payload.model_fields_set:
                 updates[key] = getattr(payload, key)
+        if "serial_number" in updates:
+            _, existing_qty = _parse_asset_serial_and_qty(existing.get("serial_number"))
+            updates["serial_number"] = _encode_asset_serial_and_qty(updates["serial_number"], existing_qty)
         if "department_id" in updates and updates["department_id"] is not None:
             if not await self._budget.get_department_by_id(int(updates["department_id"])):
                 raise ValidationError("Selected department does not exist.", code="INVALID_DEPARTMENT")
@@ -1407,7 +1454,7 @@ class SupplyService:
         if asset_id:
             update_fields["asset_id"] = asset_id
 
-        ticket = emb_ticket
+        ticket = emb_ticket or await self._tickets.get_by_id(str(req["ticket_id"]))
         note_suffix = f" Note: {payload.supply_remarks}" if payload.supply_remarks else ""
         asset_location_updates: dict[str, Any] = {}
         if asset_id and ticket:
@@ -1417,6 +1464,85 @@ class SupplyService:
                 asset_location_updates["room"] = ticket["room"]
             if req.get("department_id") is not None:
                 asset_location_updates["department_id"] = int(req["department_id"])
+
+        asset_coros: list[Any] = []
+        if asset_id:
+            target_asset = payload_asset or await self._supply.get_asset_by_id(asset_id)
+            if not target_asset:
+                raise NotFoundError("Selected asset does not exist in inventory.", code="ASSET_NOT_FOUND")
+
+            if req.get("status") == "pending_supply" and _is_stockroom_asset_row(target_asset):
+                all_assets = await self._supply.list_assets()
+                target_key = _asset_identity_key(target_asset)
+                siblings = [
+                    r
+                    for r in all_assets
+                    if (r.get("status") or "active") != "retired"
+                    and _is_stockroom_asset_row(r)
+                    and _asset_identity_key(r) == target_key
+                ]
+                siblings.sort(
+                    key=lambda r: (
+                        0 if str(r["id"]) == str(target_asset["id"]) else 1,
+                        str(r.get("asset_tag") or ""),
+                    )
+                )
+                pool = [(r, _parse_asset_serial_and_qty(r.get("serial_number"))[1]) for r in siblings]
+                total_avail = sum(q for _, q in pool)
+                if total_avail < qty:
+                    raise ValidationError(
+                        f"Insufficient asset stock on hand for {target_asset['name']} ({total_avail} available, {qty} requested).",
+                        code="INSUFFICIENT_STOCK",
+                    )
+
+                remaining = qty
+                deployed_asset_id: str | None = None
+                for row_item, row_qty in pool:
+                    if remaining <= 0:
+                        break
+                    rid = str(row_item["id"])
+                    clean_sn, _ = _parse_asset_serial_and_qty(row_item.get("serial_number"))
+                    if row_qty <= remaining:
+                        if asset_location_updates:
+                            asset_coros.append(self._supply.update_asset(rid, dict(asset_location_updates)))
+                        if deployed_asset_id is None:
+                            deployed_asset_id = rid
+                        remaining -= row_qty
+                    else:
+                        leftover = row_qty - remaining
+                        asset_coros.append(
+                            self._supply.update_asset(
+                                rid,
+                                {"serial_number": _encode_asset_serial_and_qty(clean_sn, leftover)},
+                            )
+                        )
+                        new_tag = self._next_asset_tag_from_existing(all_assets)
+                        deployed_row = await self._supply.create_asset(
+                            {
+                                "asset_tag": new_tag,
+                                "name": row_item["name"],
+                                "brand": row_item.get("brand"),
+                                "category_id": int(row_item["category_id"]),
+                                "department_id": asset_location_updates.get("department_id", row_item.get("department_id")),
+                                "building": asset_location_updates.get("building") or "Campus",
+                                "room": asset_location_updates.get("room") or "Room",
+                                "serial_number": _encode_asset_serial_and_qty(clean_sn, remaining),
+                                "supplier": row_item.get("supplier"),
+                                "supplier_contact": row_item.get("supplier_contact"),
+                                "purchase_date": row_item.get("purchase_date"),
+                                "warranty_expires_at": row_item.get("warranty_expires_at"),
+                                "status": "active",
+                            }
+                        )
+                        if deployed_asset_id is None:
+                            deployed_asset_id = str(deployed_row["id"])
+                        remaining = 0
+
+                if deployed_asset_id:
+                    asset_id = deployed_asset_id
+                    update_fields["asset_id"] = deployed_asset_id
+            elif asset_location_updates and _is_stockroom_asset_row(target_asset):
+                asset_coros.append(self._supply.update_asset(asset_id, asset_location_updates))
 
         tx_coro = (
             self._supply.record_transaction(
@@ -1433,15 +1559,10 @@ class SupplyService:
             if (req.get("status") == "pending_supply" and updated_part and part_id)
             else asyncio.sleep(0)
         )
-        updated, fetched_ticket, _, _, _, _ = await asyncio.gather(
+        updated, _, _, _ = await asyncio.gather(
             self._supply.update_parts_request(request_id, update_fields),
-            self._tickets.get_by_id(str(req["ticket_id"])) if not ticket else asyncio.sleep(0, result=ticket),
             tx_coro,
-            (
-                self._supply.update_asset(asset_id, asset_location_updates)
-                if (asset_id and asset_location_updates)
-                else asyncio.sleep(0)
-            ),
+            asyncio.gather(*asset_coros) if asset_coros else asyncio.sleep(0),
             self._tickets.add_ticket_update(
                 ticket_id=str(req["ticket_id"]),
                 actor_id=supply_actor.id,
@@ -1453,24 +1574,23 @@ class SupplyService:
                     f"({req['request_code']}) — ready for Maintenance to claim.{note_suffix}"
                 ),
             ),
-            self._audit.record(
-                actor_id=supply_actor.id,
-                actor_role="supply_office",
-                action="PARTS_REQUEST_ISSUED",
-                entity_type="parts_request",
-                entity_id=request_id,
-                metadata={
-                    "request_code": req["request_code"],
-                    "ticket_code": ticket["ticket_code"] if ticket else None,
-                    "item_name": req["item_name"],
-                    "quantity": qty,
-                },
-                ip_address=ip_address,
-            ),
+        )
+        await self._audit.record(
+            actor_id=supply_actor.id,
+            actor_role="supply_office",
+            action="PARTS_REQUEST_ISSUED",
+            entity_type="parts_request",
+            entity_id=request_id,
+            metadata={
+                "request_code": req["request_code"],
+                "ticket_code": ticket["ticket_code"] if ticket else None,
+                "item_name": req["item_name"],
+                "quantity": qty,
+            },
+            ip_address=ip_address,
         )
         if not updated:
             raise NotFoundError("Parts request not found.")
-        ticket = fetched_ticket or ticket
 
         # If ticket wasn't embedded yet and an asset needs location auto-fill, apply it now
         if asset_id and ticket and not asset_location_updates:
@@ -2112,29 +2232,53 @@ class SupplyService:
 
         # Standalone Supply Office asset arrival -> auto-register ONE single bulk asset tag in Assets & Warranty
         if is_direct:
-            cat_map, existing_assets = await asyncio.gather(
+            cat_map, all_existing_assets = await asyncio.gather(
                 self._categories.list_all_map(),
-                self._supply.list_asset_tags(),
+                self._supply.list_assets(),
             )
             cat_id = int(req["category_id"]) if req.get("category_id") else next(iter(cat_map.keys()), 1)
-            asset_tag = self._next_asset_tag_from_existing(existing_assets)
-            first_asset = await self._supply.create_asset(
-                {
-                    "asset_tag": asset_tag,
-                    "name": req["item_name"],
-                    "brand": payload.brand,
-                    "category_id": cat_id,
-                    "department_id": None,
-                    "building": "Supply Office",
-                    "room": "Stockroom",
-                    "serial_number": None,
-                    "supplier": payload.supplier,
-                    "supplier_contact": payload.supplier_contact,
-                    "purchase_date": today_iso,
-                    "warranty_expires_at": payload.warranty_expires_at,
-                    "status": "active",
-                }
+            candidate_key = (
+                str(req["item_name"] or "").strip().lower(),
+                str(payload.brand or "").strip().lower(),
+                cat_id,
+                str(payload.supplier or "").strip().lower(),
+                str(payload.warranty_expires_at or "")[:10],
             )
+            matching_stock = next(
+                (
+                    r
+                    for r in all_existing_assets
+                    if (r.get("status") or "active") != "retired"
+                    and _is_stockroom_asset_row(r)
+                    and _asset_identity_key(r) == candidate_key
+                ),
+                None,
+            )
+            if matching_stock:
+                clean_sn, prev_qty = _parse_asset_serial_and_qty(matching_stock.get("serial_number"))
+                first_asset = await self._supply.update_asset(
+                    str(matching_stock["id"]),
+                    {"serial_number": _encode_asset_serial_and_qty(clean_sn, prev_qty + qty)},
+                ) or matching_stock
+            else:
+                asset_tag = self._next_asset_tag_from_existing(all_existing_assets)
+                first_asset = await self._supply.create_asset(
+                    {
+                        "asset_tag": asset_tag,
+                        "name": req["item_name"],
+                        "brand": payload.brand,
+                        "category_id": cat_id,
+                        "department_id": None,
+                        "building": "Supply Office",
+                        "room": "Stockroom",
+                        "serial_number": _encode_asset_serial_and_qty(None, qty),
+                        "supplier": payload.supplier,
+                        "supplier_contact": payload.supplier_contact,
+                        "purchase_date": today_iso,
+                        "warranty_expires_at": payload.warranty_expires_at,
+                        "status": "active",
+                    }
+                )
             linked_asset_id = str(first_asset["id"])
             updated, *_ = await asyncio.gather(
                 self._supply.update_parts_request(

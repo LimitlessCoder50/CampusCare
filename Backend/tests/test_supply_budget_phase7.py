@@ -1568,4 +1568,96 @@ def test_issue_pending_supply_request_with_asset_only_without_spare_part():
     assert moved["building"] == "IT Building"
     assert moved["room"] == "Room 201"
 
+    # Bulk direct asset order (qty=20) creates 1 tag with quantity=20, and issuing qty=3 leaves 17 in Stockroom
+    budget_tok = _invite_and_activate_office(client, email_prov, admin_tok, "budget_office", "bud.asset@evsu.edu.ph")
+    fy = datetime.now(timezone.utc).year
+    client.put(
+        "/api/v1/budget/allocations",
+        headers={"Authorization": f"Bearer {budget_tok}"},
+        json={"department_id": 1, "fiscal_year": fy, "allocated_amount": 50000.0},
+    )
+    bulk_req = client.post(
+        "/api/v1/supply/requests",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={
+            "request_type": "asset_replacement",
+            "item_name": "Tube Light",
+            "category_id": 1,
+            "quantity": 20,
+            "department_id": 1,
+            "estimated_cost": 4000.0,
+            "quotation_notes": "Bulk order of 20 tube lights.",
+            "fiscal_year": fy,
+        },
+    )
+    assert bulk_req.status_code == 201
+    b_req_id = bulk_req.json()["id"]
+    b_bud_id = bulk_req.json()["budget_request"]["id"]
+    assert client.post(f"/api/v1/budget/requests/{b_bud_id}/approve", headers={"Authorization": f"Bearer {budget_tok}"}, json={}).status_code == 200
+    assert client.post(f"/api/v1/supply/requests/{b_req_id}/place-order", headers={"Authorization": f"Bearer {supply_tok}"}, json={"order_reference": "PO-BULK-20"}).status_code == 200
+    arr_bulk = client.post(
+        f"/api/v1/supply/requests/{b_req_id}/mark-arrived",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"brand": "Omni", "supplier": "Octagon", "supplier_contact": "092716273627"},
+    )
+    assert arr_bulk.status_code == 200
+    bulk_asset_id = arr_bulk.json()["asset_id"]
+
+    stock_tubes = [
+        a for a in client.get("/api/v1/supply/assets", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+        if a["name"] == "Tube Light"
+    ]
+    assert len(stock_tubes) == 1
+    assert stock_tubes[0]["quantity"] == 20
+    assert stock_tubes[0]["serial_number"] is None
+
+    # Maintenance requests 3x Tube Light (even as spare_part) -> Supply issues from bulk asset -> 17 left in Stockroom, 3 deployed
+    pr_3 = client.post(
+        f"/api/v1/maintenance/tickets/{tid}/parts-requests",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+        json={
+            "request_type": "spare_part",
+            "item_name": "Tube Light",
+            "quantity": 3,
+            "justification": "Replacing 3 flickering tube lights in Room 201.",
+        },
+    )
+    assert pr_3.status_code == 201
+
+    issue_3 = client.post(
+        f"/api/v1/supply/requests/{pr_3.json()['id']}/issue",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"asset_id": bulk_asset_id},
+    )
+    assert issue_3.status_code == 200
+
+    after_tubes = [
+        a for a in client.get("/api/v1/supply/assets", headers={"Authorization": f"Bearer {supply_tok}"}).json()
+        if a["name"] == "Tube Light"
+    ]
+    stock_left = next(a for a in after_tubes if a["building"] == "Supply Office" and a["room"] == "Stockroom")
+    deployed = next(a for a in after_tubes if a["building"] == "IT Building" and a["room"] == "Room 201")
+    assert stock_left["quantity"] == 17
+    assert deployed["quantity"] == 3
+
+    # Requesting 25 (> 17 remaining) is rejected with 422 INSUFFICIENT_STOCK
+    pr_25 = client.post(
+        f"/api/v1/maintenance/tickets/{tid}/parts-requests",
+        headers={"Authorization": f"Bearer {tech_tok}"},
+        json={
+            "request_type": "asset_replacement",
+            "item_name": "Tube Light",
+            "quantity": 25,
+            "justification": "Over-requesting beyond stock.",
+        },
+    )
+    assert pr_25.status_code == 201
+    over_issue = client.post(
+        f"/api/v1/supply/requests/{pr_25.json()['id']}/issue",
+        headers={"Authorization": f"Bearer {supply_tok}"},
+        json={"asset_id": bulk_asset_id},
+    )
+    assert over_issue.status_code == 422
+    assert over_issue.json()["error"]["code"] == "INSUFFICIENT_STOCK"
+
 

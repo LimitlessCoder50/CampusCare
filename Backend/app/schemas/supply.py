@@ -281,6 +281,7 @@ class AssetResponse(BaseModel):
     building: str | None = None
     room: str | None = None
     serial_number: str | None = None
+    quantity: int = 1
     supplier: str | None = None
     supplier_contact: str | None = None
     purchase_date: str | None = None

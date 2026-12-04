@@ -1143,7 +1143,7 @@ function renderAssetsTable(assets) {
     groups.forEach((grp) => {
         grp.sort((x, y) => String(x.asset_tag || "").localeCompare(String(y.asset_tag || "")));
         const a = grp[0];
-        const isCombined = grp.length > 1;
+        const totalUnits = grp.reduce((sum, item) => sum + Math.max(1, Number(item.quantity) || 1), 0);
         const wm = WARRANTY_META[a.warranty_status] || WARRANTY_META.none;
         const tr = document.createElement("tr");
         tr.innerHTML = `
@@ -1157,12 +1157,10 @@ function renderAssetsTable(assets) {
         `;
 
         const tagCell = tr.querySelector(".asset-tag-cell");
-        if (isCombined) {
-            const firstTag = grp[0].asset_tag;
-            const lastTag = grp[grp.length - 1].asset_tag;
+        if (totalUnits > 1) {
             tagCell.innerHTML = `
-                <div>${escapeHtml(firstTag)} – ${escapeHtml(lastTag)}</div>
-                <span class="badge text-bg-primary-subtle text-primary-emphasis border mt-1">${grp.length} units</span>
+                <div>${escapeHtml(a.asset_tag)}</div>
+                <span class="badge text-bg-primary-subtle text-primary-emphasis border mt-1">${totalUnits} units</span>
             `;
         } else {
             tagCell.textContent = a.asset_tag;
@@ -1522,18 +1520,19 @@ function renderIssueAssetSuggestions(query = "") {
     const deduped = [];
     const seenGroupKeys = new Map();
     matches.forEach((a) => {
+        const unitQty = Math.max(1, Number(a.quantity) || 1);
         if (!exactTagTyped) {
             const key = buildAssetGroupKey(a);
             const existing = seenGroupKeys.get(key);
             if (existing) {
-                existing.count += 1;
+                existing.count += unitQty;
                 return;
             }
-            const entry = { asset: a, count: 1 };
+            const entry = { asset: a, count: unitQty };
             seenGroupKeys.set(key, entry);
             deduped.push(entry);
         } else {
-            deduped.push({ asset: a, count: 1 });
+            deduped.push({ asset: a, count: unitQty });
         }
     });
 
@@ -2081,6 +2080,28 @@ function initHandlers() {
             return;
         }
 
+        if (
+            matchedAsset &&
+            state.activeRequest.status === "pending_supply" &&
+            isStockroomAsset(matchedAsset)
+        ) {
+            const targetKey = buildAssetGroupKey(matchedAsset);
+            const availUnits = getAvailableInventoryAssets()
+                .filter((a) => isStockroomAsset(a) && buildAssetGroupKey(a) === targetKey)
+                .reduce((sum, a) => sum + Math.max(1, Number(a.quantity) || 1), 0);
+            const reqQty = Number(state.activeRequest.quantity || 1);
+            if (availUnits < reqQty) {
+                issueAssetInput?.classList.add("is-invalid");
+                issueAssetInput?.focus();
+                showFeedback(
+                    "issueFormFeedback",
+                    `Insufficient asset stock for ${matchedAsset.name} (${availUnits} available, ${reqQty} requested).`,
+                    "error"
+                );
+                return;
+            }
+        }
+
         const btn = document.getElementById("btnConfirmIssue");
         const prevStatus = state.activeRequest.status;
         setButtonLoading(btn, true, "Issue to Maintenance");
@@ -2096,19 +2117,7 @@ function initHandlers() {
             showToast("Parts approved and issued to Maintenance.", "success");
             emitLiveSync("tickets");
             if (selectedAssetId || state.activeRequest.asset_id) {
-                const aid = selectedAssetId || state.activeRequest.asset_id;
-                const aIdx = state.assets.findIndex((a) => String(a.id) === String(aid));
-                if (aIdx >= 0 && updated) {
-                    state.assets[aIdx] = {
-                        ...state.assets[aIdx],
-                        building: updated.ticket_building || state.assets[aIdx].building,
-                        room: updated.ticket_room || state.assets[aIdx].room,
-                        department_id: updated.department_id ?? state.assets[aIdx].department_id,
-                        department_name: updated.department_name || state.assets[aIdx].department_name,
-                    };
-                    writeSupplyCache({ assets: state.assets });
-                    if (state.activeView === "viewAssets") renderAssetsTable(getFilteredAssets());
-                }
+                await loadAssets({ silent: true });
             }
         } catch (err) {
             showFeedback("issueFormFeedback", err.message || "Unable to issue parts.", "error");
