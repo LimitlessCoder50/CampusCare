@@ -1183,53 +1183,13 @@ function renderAssetsTable(assets) {
         tr.querySelector(".asset-contact-cell").textContent = a.supplier_contact || "";
 
         const actCell = tr.querySelector(".asset-act-cell");
-        if (!isCombined) {
-            const editBtn = document.createElement("button");
-            editBtn.type = "button";
-            editBtn.className = "btn btn-sm btn-outline-secondary act-edit";
-            editBtn.textContent = "Edit";
-            editBtn.onclick = () => openAssetModal(a);
-            actCell.appendChild(editBtn);
-            tbody.appendChild(tr);
-            return;
-        }
-
-        const toggleBtn = document.createElement("button");
-        toggleBtn.type = "button";
-        toggleBtn.className = "btn btn-sm btn-outline-secondary";
-        toggleBtn.textContent = `Units (${grp.length})`;
-        actCell.appendChild(toggleBtn);
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-sm btn-outline-secondary act-edit";
+        editBtn.textContent = "Edit";
+        editBtn.onclick = () => openAssetModal(a);
+        actCell.appendChild(editBtn);
         tbody.appendChild(tr);
-
-        const subRows = grp.map((unit) => {
-            const subTr = document.createElement("tr");
-            subTr.className = "table-light";
-            subTr.hidden = true;
-            subTr.innerHTML = `
-                <td class="ps-4 small fw-semibold text-muted"></td>
-                <td class="small"></td>
-                <td class="small text-muted fst-italic"></td>
-                <td class="small text-muted fst-italic"></td>
-                <td class="small text-muted"></td>
-                <td><span class="badge rounded-pill ${wm.cls}">${wm.label}</span></td>
-                <td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 act-edit">Edit</button></td>
-            `;
-            subTr.children[0].textContent = unit.asset_tag;
-            subTr.children[1].textContent = unit.brand ? `${unit.name} (${unit.brand})` : unit.name;
-            subTr.children[2].textContent = unit.department_name || "Supply Office (Unassigned)";
-            subTr.children[3].textContent = locParts.length ? locParts.join(" · ") : "Supply Office · Stockroom";
-            subTr.children[4].textContent = unit.supplier || "—";
-            subTr.querySelector(".act-edit").onclick = () => openAssetModal(unit);
-            tbody.appendChild(subTr);
-            return subTr;
-        });
-
-        let expanded = false;
-        toggleBtn.addEventListener("click", () => {
-            expanded = !expanded;
-            subRows.forEach((r) => { r.hidden = !expanded; });
-            toggleBtn.textContent = expanded ? "Hide" : `Units (${grp.length})`;
-        });
     });
 }
 
@@ -1589,17 +1549,14 @@ function openIssueModal(req) {
     state.activeRequest = req;
     hideFeedback("issueFormFeedback");
     document.getElementById("issueSummaryText").textContent = `${req.request_code}: ${req.quantity}x ${req.item_name} for ${req.ticket_code}`;
-    const isAssetReplacement = req.request_type === "asset_replacement";
 
     const partWrap = document.getElementById("issuePartPickerWrap");
     const partLabel = document.getElementById("issuePartLabel");
     const partInput = document.getElementById("issuePartInput");
     partInput.classList.remove("is-invalid");
-    if (partWrap) partWrap.hidden = isAssetReplacement;
-    if (partLabel) {
-        partLabel.textContent = "Spare Part from Inventory (Deducts Stock)";
-    }
-    const prelinked = !isAssetReplacement && req.spare_part_id
+    if (partWrap) partWrap.hidden = false;
+    if (partLabel) partLabel.textContent = "Spare Part from Inventory (Optional)";
+    const prelinked = req.spare_part_id
         ? state.parts.find((p) => String(p.id) === String(req.spare_part_id))
         : null;
     state.issueSelectedPartId = prelinked ? prelinked.id : null;
@@ -1610,16 +1567,8 @@ function openIssueModal(req) {
     const assetLabel = document.getElementById("issueAssetLabel");
     const assetInput = document.getElementById("issueAssetInput");
     assetInput?.classList.remove("is-invalid");
-    if (assetLabel) {
-        assetLabel.textContent = isAssetReplacement
-            ? "Campus Asset from Inventory *"
-            : "Link Campus Asset (Optional)";
-    }
-    if (assetInput) {
-        assetInput.placeholder = isAssetReplacement
-            ? "Type asset tag or asset name..."
-            : "Type asset tag or asset name (optional)...";
-    }
+    if (assetLabel) assetLabel.textContent = "Link Campus Asset (Optional)";
+    if (assetInput) assetInput.placeholder = "Type asset tag or asset name (optional)...";
     const prelinkedAsset = req.asset_id
         ? getAvailableInventoryAssets().find((a) => String(a.id) === String(req.asset_id))
         : null;
@@ -2058,56 +2007,42 @@ function initHandlers() {
         issuePartInput?.classList.remove("is-invalid");
         issueAssetInput?.classList.remove("is-invalid");
 
-        const isAssetReplacement = state.activeRequest.request_type === "asset_replacement";
-        const typedPart = isAssetReplacement ? "" : (issuePartInput?.value.trim() || "");
+        const typedPart = issuePartInput?.value.trim() || "";
         const matchedPart = typedPart ? resolveTypedIssuePart(typedPart) : null;
         if (typedPart && !matchedPart) {
             issuePartInput?.classList.add("is-invalid");
             issuePartInput?.focus();
             showFeedback(
                 "issueFormFeedback",
-                "Part does not exist in inventory. Please select an existing part from the suggestions.",
+                "Part does not exist in inventory. Please select an existing part from the suggestions or leave blank.",
                 "error"
             );
             return;
         }
 
         const typedAsset = issueAssetInput?.value.trim() || "";
-        const matchedAsset = resolveTypedIssueAsset(typedAsset);
+        const matchedAsset = typedAsset ? resolveTypedIssueAsset(typedAsset) : null;
         if (typedAsset && !matchedAsset) {
             issueAssetInput?.classList.add("is-invalid");
             issueAssetInput?.focus();
             showFeedback(
                 "issueFormFeedback",
-                isAssetReplacement
-                    ? "Asset does not exist in inventory. Please select an existing campus asset from the suggestions."
-                    : "Asset does not exist in inventory. Please select an existing asset from the suggestions or leave blank.",
+                "Asset does not exist in inventory. Please select an existing asset from the suggestions or leave blank.",
                 "error"
             );
             return;
         }
 
-        if (state.activeRequest.status === "pending_supply") {
-            if (isAssetReplacement && !matchedAsset) {
-                issueAssetInput?.classList.add("is-invalid");
-                issueAssetInput?.focus();
-                showFeedback(
-                    "issueFormFeedback",
-                    "Please type and select an existing campus asset from inventory.",
-                    "error"
-                );
-                return;
-            }
-            if (!isAssetReplacement && !matchedPart && !matchedAsset) {
-                issuePartInput?.classList.add("is-invalid");
-                issuePartInput?.focus();
-                showFeedback(
-                    "issueFormFeedback",
-                    "Please select an existing spare part or campus asset from inventory.",
-                    "error"
-                );
-                return;
-            }
+        if (state.activeRequest.status === "pending_supply" && !matchedPart && !matchedAsset) {
+            issuePartInput?.classList.add("is-invalid");
+            issueAssetInput?.classList.add("is-invalid");
+            issuePartInput?.focus();
+            showFeedback(
+                "issueFormFeedback",
+                "Please select at least one existing spare part or campus asset from inventory before issuing.",
+                "error"
+            );
+            return;
         }
         if (
             matchedPart &&
