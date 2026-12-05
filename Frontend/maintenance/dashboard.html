@@ -42,6 +42,7 @@
                             <span class="active-pill-indicator"></span>
                             <span class="sidebar-icon-wrap"><i class="bi bi-broadcast"></i></span>
                             <span class="sidebar-label">Ticket Queue</span>
+                            <span class="sidebar-nav-badge" id="sidebarQueueBadge" hidden>0</span>
                         </a>
                     </li>
                     <li>
@@ -353,7 +354,11 @@
     <!-- Mobile Bottom Tab Bar -->
     <nav class="mobile-tab-bar" aria-label="Mobile Navigation">
         <a href="#queue" class="mobile-tab-item active" data-mobile-view="viewQueue">
-            <i class="bi bi-broadcast fs-5"></i><span>Queue</span>
+            <span class="mobile-reopen-icon-wrap">
+                <i class="bi bi-broadcast fs-5"></i>
+                <span class="mobile-reopen-badge" id="mobileQueueBadge" hidden>0</span>
+            </span>
+            <span>Queue</span>
         </a>
         <a href="#mine" class="mobile-tab-item" data-mobile-view="viewMyWork">
             <span class="mobile-reopen-icon-wrap">
@@ -574,7 +579,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script type="module" src="../js/pages/maintenance-dashboard.page.js?v=20261202n"></script>
+    <script type="module" src="../js/pages/maintenance-dashboard.page.js?v=20261205a"></script>
 </body>
 
 </html>

@@ -539,9 +539,11 @@ def test_complete_school_id_and_logout_invalidate_actor_cache(hardened_env):
         _ACTOR_CACHE.pop(cache_key, None)
 
 
-def test_smtp_provider_supports_brevo_port_2525_smtp_pass_and_mail_from(monkeypatch):
+def test_smtp_provider_supports_brevo_port_2525_smtp_pass_and_mail_from(monkeypatch, caplog):
     import asyncio
+    import logging
     import smtplib
+    from app.core.exceptions import ExternalServiceError
     from app.providers.email.base import EmailMessage
     from app.providers.email.factory import build_email_provider
 
@@ -549,7 +551,7 @@ def test_smtp_provider_supports_brevo_port_2525_smtp_pass_and_mail_from(monkeypa
 
     class FakeSMTP:
         def __init__(self, host, port, timeout=None):
-            calls.append({"init": (host, port, timeout)})
+            calls.append({"mode": "SMTP", "init": (host, port, timeout)})
 
         def __enter__(self):
             return self
@@ -566,18 +568,29 @@ def test_smtp_provider_supports_brevo_port_2525_smtp_pass_and_mail_from(monkeypa
         def login(self, user, password):
             calls.append({"login": (user, password)})
 
-        def send_message(self, mime):
-            calls.append({"from": mime["From"], "to": mime["To"], "subject": mime["Subject"]})
+        def send_message(self, mime, from_addr=None):
+            calls.append({
+                "from": mime["From"],
+                "from_addr": from_addr,
+                "to": mime["To"],
+                "subject": mime["Subject"],
+            })
+
+    class FakeSMTPSSL(FakeSMTP):
+        def __init__(self, host, port, timeout=None):
+            calls.append({"mode": "SMTP_SSL", "init": (host, port, timeout)})
 
     monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSMTPSSL)
 
+    # 1. Port 2525 (Brevo) uses smtplib.SMTP + STARTTLS + MAIL_FROM in From header and envelope
     brevo_settings = Settings(
         email_provider="brevo",
         smtp_host="smtp-relay.brevo.com",
         smtp_port=2525,
         smtp_user="9abc123@smtp-brevo.com",
-        smtp_pass="xsmtpsib-test-key",
-        mail_from="verified.sender@gmail.com",
+        smtp_pass="xsmtpsib-secret-test-key",
+        mail_from="michealangelo715@gmail.com",
         smtp_from_name="CampusCare EVSU-OC",
     )
     provider = build_email_provider(brevo_settings)
@@ -591,13 +604,61 @@ def test_smtp_provider_supports_brevo_port_2525_smtp_pass_and_mail_from(monkeypa
             )
         )
     )
-    assert calls[0]["init"] == ("smtp-relay.brevo.com", 2525, 15)
+    assert calls[0] == {"mode": "SMTP", "init": ("smtp-relay.brevo.com", 2525, 15)}
     assert {"starttls": True} in calls
-    assert {"login": ("9abc123@smtp-brevo.com", "xsmtpsib-test-key")} in calls
+    assert {"login": ("9abc123@smtp-brevo.com", "xsmtpsib-secret-test-key")} in calls
     sent = next(c for c in calls if "from" in c)
-    assert sent["from"] == "CampusCare EVSU-OC <verified.sender@gmail.com>"
+    assert sent["from"] == "CampusCare EVSU-OC <michealangelo715@gmail.com>"
+    assert sent["from_addr"] == "michealangelo715@gmail.com"
     assert sent["to"] == "student@evsu.edu.ph"
 
-    # Fallback order: SMTP_FROM if MAIL_FROM is unset, then SMTP_USER if both unset
+    # 2. Port 465 uses smtplib.SMTP_SSL without starttls()
+    calls.clear()
+    ssl_provider = build_email_provider(
+        Settings(
+            email_provider="smtp",
+            smtp_host="smtp.gmail.com",
+            smtp_port=465,
+            smtp_user="u@gmail.com",
+            smtp_pass="secret-465",
+            mail_from="michealangelo715@gmail.com",
+        )
+    )
+    asyncio.run(
+        ssl_provider.send(
+            EmailMessage(
+                to_email="student@evsu.edu.ph",
+                subject="SSL Test",
+                html_body="<p>SSL</p>",
+                text_body="SSL",
+            )
+        )
+    )
+    assert calls[0] == {"mode": "SMTP_SSL", "init": ("smtp.gmail.com", 465, 15)}
+    assert {"starttls": True} not in calls
+
+    # 3. Failure logs clear error details without leaking SMTP_PASS
+    class FailingSMTP(FakeSMTP):
+        def login(self, user, password):
+            raise smtplib.SMTPAuthenticationError(535, f"Auth failed for {password}".encode())
+
+    monkeypatch.setattr(smtplib, "SMTP", FailingSMTP)
+    with caplog.at_level(logging.ERROR, logger="campuscare.smtp"):
+        with pytest.raises(ExternalServiceError) as exc_info:
+            asyncio.run(
+                provider.send(
+                    EmailMessage(
+                        to_email="student@evsu.edu.ph",
+                        subject="Fail Test",
+                        html_body="<p>Fail</p>",
+                        text_body="Fail",
+                    )
+                )
+            )
+    assert "xsmtpsib-secret-test-key" not in str(exc_info.value)
+    assert "xsmtpsib-secret-test-key" not in caplog.text
+    assert "smtp-relay.brevo.com" in caplog.text
+
+    # 4. Fallback order: MAIL_FROM -> SMTP_FROM -> SMTP_USER
     assert Settings(smtp_user="u@smtp-brevo.com", smtp_from="alt@gmail.com").resolved_mail_from == "alt@gmail.com"
     assert Settings(smtp_user="u@gmail.com").resolved_mail_from == "u@gmail.com"

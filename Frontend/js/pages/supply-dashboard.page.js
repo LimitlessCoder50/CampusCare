@@ -63,6 +63,8 @@ const state = {
     incomingOrders: [],
     ordersInFlight: false,
     notifiedDueOrderIds: new Set(),
+    knownRequestStatuses: new Map(),
+    requestsBaselineReady: false,
     stats: {
         pending_supply: 0,
         awaiting_budget: 0,
@@ -815,6 +817,44 @@ function renderRequests() {
     });
 }
 
+function notifyNewSupplyEvents(requests) {
+    const list = Array.isArray(requests) ? requests : [];
+    if (!state.requestsBaselineReady) {
+        list.forEach((req) => {
+            if (req && req.id != null) {
+                state.knownRequestStatuses.set(String(req.id), String(req.status || ""));
+            }
+        });
+        state.requestsBaselineReady = true;
+        return;
+    }
+
+    list.forEach((req) => {
+        if (!req || req.id == null) return;
+        const id = String(req.id);
+        const prevStatus = state.knownRequestStatuses.get(id);
+        const currStatus = String(req.status || "");
+
+        if (!prevStatus && currStatus === "pending_supply" && !req.is_direct_request) {
+            const codePart = req.ticket_code ? ` (${req.ticket_code})` : "";
+            showToast(
+                `${req.request_code}: ${req.quantity}x ${req.item_name}${codePart}`,
+                "info",
+                7000,
+                "New Supply Request"
+            );
+        } else if (currStatus === "budget_approved" && prevStatus !== "budget_approved") {
+            showToast(
+                `${req.request_code}: ${req.quantity}x ${req.item_name} approved by Budget Office — ready to order.`,
+                "success",
+                7000,
+                "Budget Approved"
+            );
+        }
+        state.knownRequestStatuses.set(id, currStatus);
+    });
+}
+
 async function loadRequests({ silent = false } = {}) {
     if (state.requestsInFlight && silent) return;
     state.requestsInFlight = true;
@@ -825,9 +865,15 @@ async function loadRequests({ silent = false } = {}) {
         });
         state.stats = { ...state.stats, ...(res.stats || {}) };
         state.requests = res.requests || [];
+        if (state.statusFilter === "all" && !state.searchQuery.trim()) {
+            notifyNewSupplyEvents(state.requests);
+        }
         syncOrderBucketsFromRequests(state.requests);
         renderSupplyStats();
         renderRequests();
+        if (state.activeView === "viewOrders") {
+            renderOrders();
+        }
         persistSupplyRequestsIfUnfiltered();
     } catch (err) {
         if (!silent) showToast(err.message || "Unable to load requests.", "error");
@@ -2604,8 +2650,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const refresh = () => {
         if (document.visibilityState !== "visible") return;
-        if (state.activeView === "viewRequests") loadRequests({ silent: true });
-        else if (state.activeView === "viewOrders") loadOrders({ silent: true });
+        loadRequests({ silent: true });
+        if (state.activeView === "viewOrders") loadOrders({ silent: true });
         else if (state.activeView === "viewInventory") loadInventory({ silent: true });
         else if (state.activeView === "viewAssets") loadAssets({ silent: true });
     };

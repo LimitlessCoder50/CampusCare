@@ -66,6 +66,8 @@ const state = {
     readyToClaim: [],
     notifiedClaimIds: new Set(),
     notifiedDeclinedIds: new Set(),
+    knownQueueTicketIds: new Set(),
+    queueBaselineReady: false,
 };
 
 function formatDateTime(iso) {
@@ -326,6 +328,15 @@ function renderQueueStats(s) {
     if (myInProg) myInProg.textContent = String(state.lastStats.my_in_progress);
     if (myOnHold) myOnHold.textContent = String(state.lastStats.my_on_hold);
     if (myResolved) myResolved.textContent = String(state.lastStats.my_resolved);
+
+    const queueCount = state.lastStats.available_queue;
+    const queueBadgeText = queueCount > 99 ? "99+" : String(queueCount);
+    ["sidebarQueueBadge", "mobileQueueBadge"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = queueBadgeText;
+        el.hidden = queueCount <= 0;
+    });
 
     const myActiveTotal = state.lastStats.my_in_progress + state.lastStats.my_on_hold;
     const myHeaderChip = document.getElementById("myWorkHeaderCount");
@@ -629,6 +640,27 @@ function applyTicketToQueue(updated, { oldStatus = null, wasClaimable = false } 
     }
 }
 
+function notifyNewPendingTickets(tickets) {
+    const pendingItems = (tickets || []).filter((t) => t && t.status === "pending");
+    if (!state.queueBaselineReady) {
+        pendingItems.forEach((t) => state.knownQueueTicketIds.add(String(t.id)));
+        state.queueBaselineReady = true;
+        return;
+    }
+    pendingItems.forEach((t) => {
+        const tid = String(t.id);
+        if (state.knownQueueTicketIds.has(tid)) return;
+        state.knownQueueTicketIds.add(tid);
+        const location = [t.building, t.room].filter(Boolean).join(" · ");
+        showToast(
+            `${t.ticket_code}: ${t.asset}${location ? ` (${location})` : ""}`,
+            "info",
+            7000,
+            t.is_reopened ? "Ticket Reopened" : "New Ticket Reported"
+        );
+    });
+}
+
 async function loadQueue({ silent = false } = {}) {
     if (state.queueInFlight) return;
     state.queueInFlight = true;
@@ -652,6 +684,7 @@ async function loadQueue({ silent = false } = {}) {
         syncDeclinedRequests(res.declined_requests || []);
 
         state.queueTickets = res.tickets || [];
+        notifyNewPendingTickets(state.queueTickets);
         renderQueueRows(state.queueTickets);
     } catch (err) {
         if (!silent) {
@@ -1612,9 +1645,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     const syncLive = () => {
         if (document.visibilityState !== "visible") return;
         loadAlerts({ silent: true });
-        if (state.activeView === "viewQueue") {
-            loadQueue({ silent: true });
-        } else if (state.activeView === "viewMyWork") {
+        loadQueue({ silent: true });
+        if (state.activeView === "viewMyWork") {
             loadMyWork({ silent: true });
         }
     };
@@ -1622,8 +1654,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.addEventListener("focus", syncLive);
     onLiveSync(() => {
         loadAlerts({ silent: true });
-        if (state.activeView === "viewQueue") loadQueue({ silent: true });
-        else if (state.activeView === "viewMyWork") loadMyWork({ silent: true });
+        loadQueue({ silent: true });
+        if (state.activeView === "viewMyWork") loadMyWork({ silent: true });
     });
     setInterval(syncLive, 6000);
 });
